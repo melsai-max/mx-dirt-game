@@ -1,27 +1,39 @@
 # MX Dirt
 
-Motocrossspel voor Android, gemaakt met Godot 4.8. Fase 1 (app op de telefoon) en fase 2 (rijgevoel).
+Motocross voor Android, gemaakt met Godot 4.8. Een open freeride-wereld van 2 × 2 km met een MX-baan,
+duinen, een canyon, mesa's, een berg met klimweg en een FMX-park, plus stunts met score.
 
 | Wat | Commando |
 |---|---|
-| Spelen op pc | `godot --path .` (WASD, pijltjes voor gewicht, R = terugzetten) |
-| Fysica-eisen | `tests/run_all.sh` |
+| Spelen op pc | `godot --path .` (WASD, pijltjes voor gewicht, R = terugzetten, 1–5 = trucs) |
+| Alle eisen | `tests/run_all.sh` (weigert te starten als een script niet compileert) |
 | Aanraaktest | `godot --headless --fixed-fps 60 --script tests/input_test.gd` |
-| Baan opnieuw maken | `godot --headless --script tools/bake_track.gd` |
-| Texturen opnieuw maken | `python3 tools/make_textures.py` (numpy, Pillow) |
-| Tekenlast meten | `xvfb-run godot --script tests/metrics.gd` |
+| Tekenlast per biome | `xvfb-run godot --script tests/metrics.gd` |
+| Wereld bakken | `python3 tools/bake_world.py` en daarna `godot --headless --script tools/bake_track.gd` |
+| Texturen maken | `python3 tools/make_textures.py` (numpy, Pillow) |
 | APK bouwen | `tools/build_apk.sh` geeft `build/mx-dirt.apk` |
 
+## Besturing
+- Links schuiven = sturen; rechts GAS en REM; op GAS omhoog/omlaag vegen = gewicht (preload, flips).
+- In de lucht: op GAS naar rechts vegen = Superman, naar links = Heelclicker, tikken = No-hander.
+  Gamepad: X, Y, LB, RB (Nac-nac), L3 (Can-can). Toetsen 1–5.
+- Pauze → **Ga naar**: Baan, FMX-park, Duinen, Canyon, Berg.
+
 ## Opbouw
-- `scripts/bike_sim.gd`: alle fysica en afstelling, 120 stappen per seconde, zonder engine-physics.
-- `scripts/track_data.gd`: hoogtekaart van de baan. Fysica en beeld lezen dezelfde data.
-- `scripts/autopilot.gd`: testrijder, basis voor de AI in fase 3.
-- `scripts/world.gd`, `bike_visual.gd`, `controls.gd`, `hud.gd`, `main.gd`: beeld, besturing, menu.
-- `data/*.gdshader`: terrein (splat, sporen, normal maps), lucht (zon, wolken), gebladerte (wind), vignet.
-- `textures/`: alle texturen zijn procedureel gemaakt, dus rechtenvrij. Ze worden VRAM-gecomprimeerd geïmporteerd.
+- `tools/bake_world.py`: de wereld als hoogtekaart van 2 m (`data/world.bin`) plus het FMX-park als fijne
+  patch van 0,5 m. `tools/bake_track.gd` legt de baan er als tweede fijne patch op (`data/track1.bin`).
+- `scripts/track_data.gd`: alle hoogtedata, patches, ondergrond per biome, obstakels, scenery-plaatsing.
+- `scripts/bike_sim.gd`: fysica, 120 stappen per seconde, deterministisch; ook trucs en score.
+- `scripts/world.gd`: tegels van 128 m in drie detailniveaus; de nabije tegels worden rond de rijder
+  opgebouwd binnen een tijdbudget per beeld. Patches worden uit de tegels gesneden.
+- `data/*.gdshader`: terrein (zand, gras, baan, rots, sneeuw), lucht, gebladerte, vignet.
+- `textures/`: procedureel gemaakt, dus rechtenvrij; VRAM-gecomprimeerd geïmporteerd.
 
 Het menu heeft een stand **Beeld**: Laag (62% resolutie, geen gras, geen gloed), Normaal (80%), Hoog (100%).
-
-`android/test.keystore` is alleen een testsleutel, zodat updates over elkaar installeren. Gebruik voor de
-Play Store een eigen sleutel die niet in de repo staat. Overstappen vraagt eenmalig opnieuw installeren.
+`android/test.keystore` is een testsleutel; gebruik voor de Play Store een eigen sleutel buiten de repo.
 Zie `docs/GAUNTLET.md` voor de eisen en hun stand.
+
+## Eerlijk over de modellen
+Motor en rijder zijn uit vormen opgebouwd met procedurele texturen. Dat is netter dan het was, maar geen
+fotorealisme. Daarvoor zijn echte 3D-modellen met animaties nodig (gekocht of gemaakt); de code houdt
+motor en rijder bij elkaar in `bike_visual.gd`, zodat die later te vervangen zijn.

@@ -37,6 +37,23 @@ Gemeten vanaf de rijcamera (`tests/metrics.gd`), ergste beeld in 20 s per stand:
 Voor de LOD- en boomblokken was dit 655k in elke stand. Wereld bouwen: 271 ms op de bouwmachine.
 Fps op de telefoon blijft onbekend tot er iemand rijdt; daarom staat de stand in het menu.
 
+## Open wereld en stunts (versie 0.4)
+| Eis | Stand |
+|---|---|
+| Patchranden naadloos (fijn vs grof) | groen, 0,000 m |
+| Vrij vallen zet je upright terug binnen 60 m, terug op de baan geeft geen gratis ronde | groen |
+| Klimweg tot de top zonder vallen (testrijder) | groen, 421 m in 95 s, steilste 26° |
+| Alle 5 FMX-schansen recht aangereden: lucht en heelhuids | groen, 1,8–2,3 s |
+| Canyon 770 m zonder vallen | groen |
+| Duinen: springen, niet vallen; wereldrand niet te beklimmen | groen, 4 sprongen |
+| Willekeurige invoer op 6 plekken, 40 s: niet door de grond | groen |
+| Trucs: niet op de grond, compleet scoort, te laat is een val, combo x1,25, flip telt | groen |
+| Tekenlast (Normaal, per biome) | 490–530 tekenopdrachten, 390–540k driehoeken, tegelbouw ≤ 7 ms per beeld |
+| Laden | 0,6 s op de bouwmachine (521 tegels, 1660 bomen, 2600 rotsen, 7000 struiken) |
+
+De tekenlast ligt hoger dan op de kale baan (versie 0.3: 250k). Op de telefoon onbekend; de stand Beeld
+en de tegelafstanden (`World.NEAR_DIST`, `MID_DIST`) zijn de knoppen om aan te draaien.
+
 ## Open
 - Preload geeft hoogte, maar nauwelijks een snellere ronde (gemeten door de criticus voor de reparaties).
 - Zachte blokken remmen, maar bewegen niet als je ze raakt.
