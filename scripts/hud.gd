@@ -19,6 +19,13 @@ var fps_t := 0.0
 var rows := {}
 
 func _ready() -> void:
+	var vig := ColorRect.new()
+	vig.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	vm.shader = load("res://data/vignette.gdshader")
+	vig.material = vm
+	add_child(vig)
 	controls = TouchControls.new()
 	add_child(controls)
 	speed_l = _label(58, HORIZONTAL_ALIGNMENT_LEFT)
@@ -78,6 +85,7 @@ func _menu() -> void:
 	t.text = "Pauze"
 	t.add_theme_font_size_override("font_size", 38)
 	v.add_child(t)
+	_row(v, "quality", "Beeld", [["Laag", "laag"], ["Normaal", "normaal"], ["Hoog", "hoog"]])
 	_row(v, "assist", "Hulp bij springen", [["Uit", 0.0], ["Normaal", 0.6], ["Veel", 1.0]])
 	_row(v, "sens", "Stuurgevoeligheid", [["Laag", 0.75], ["Normaal", 1.0], ["Hoog", 1.35]])
 	_row(v, "sound", "Geluid", [["Uit", false], ["Aan", true]])
@@ -143,6 +151,7 @@ func refresh(b: BikeSim, best: float, dt: float) -> void:
 	if fps_t > 5.0:
 		var s := frames.duplicate()
 		s.sort()
-		fps_l.text = "%d fps, laagste 1%%: %d" % [roundi(frames.size() / fps_t), roundi(1.0 / maxf(s[int(s.size() * 0.99)], 0.0001))]
+		fps_l.text = "%d fps, laagste 1%%: %d\n%d tekenopdrachten, %dk driehoeken" % [roundi(frames.size() / fps_t), roundi(1.0 / maxf(s[int(s.size() * 0.99)], 0.0001)),
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 		frames.clear()
 		fps_t = 0.0

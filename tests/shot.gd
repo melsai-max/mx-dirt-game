@@ -5,6 +5,7 @@ func _init() -> void:
 	var m: Node = load("res://main.tscn").instantiate()
 	root.add_child(m)
 	await process_frame
+	m.world.set_quality("hoog")
 	m.auto = Autopilot.new()
 	m.auto.use_preload = true
 	for s in a[1].split(","):

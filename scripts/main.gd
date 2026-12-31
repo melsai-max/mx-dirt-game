@@ -16,6 +16,7 @@ var cam_y := 0.0
 var shake := 0.0
 var paused := false
 var auto: Autopilot = null   # only for automated screenshots
+var world: World
 var engine_p: AudioStreamPlayer
 var dirt_p: AudioStreamPlayer
 var thud_p: AudioStreamPlayer
@@ -27,9 +28,11 @@ func _ready() -> void:
 	get_tree().quit_on_go_back = false
 	Engine.max_fps = 0
 	track = TrackData.load_baked()
-	var w := World.new()
-	add_child(w)
-	w.build(track)
+	world = World.new()
+	add_child(world)
+	var t0 := Time.get_ticks_msec()
+	world.build(track)
+	print("wereld gebouwd in %d ms, %d graspollen" % [Time.get_ticks_msec() - t0, world.get_meta("grass_count")])
 	visual = BikeVisual.new()
 	add_child(visual)
 	cam = Camera3D.new()
@@ -47,8 +50,9 @@ func _ready() -> void:
 	cfg.load(SAVE)
 	best = cfg.get_value("track1", "best", 0.0)
 	_new_ride()
-	for k in {"assist": 0.6, "sens": 1.0, "sound": true, "fps": true}:
-		var v: Variant = cfg.get_value("settings", k, {"assist": 0.6, "sens": 1.0, "sound": true, "fps": true}[k])
+	var defaults := {"quality": "normaal", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
+	for k in defaults:
+		var v: Variant = cfg.get_value("settings", k, defaults[k])
 		hud.show_setting(k, v)
 		_apply(k, v)
 	var safe := DisplayServer.get_display_safe_area()
@@ -95,6 +99,7 @@ func _on_setting(k: String, v: Variant) -> void:
 
 func _apply(k: String, v: Variant) -> void:
 	match k:
+		"quality": world.set_quality(v)
 		"assist": bike.assist = v
 		"sens": hud.controls.sensitivity = v
 		"sound": AudioServer.set_bus_mute(0, not v)

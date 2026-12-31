@@ -15,6 +15,8 @@ var center: PackedVector3Array    # closed centreline, evenly spaced
 var spacing: float
 var curvature: PackedFloat32Array # signed, + = left turn
 var features: Array
+var near: PackedInt32Array      # nearest centreline index per cell, -1 away from the track
+var across: PackedFloat32Array  # signed metres from the centreline, + = right of travel
 
 static func load_baked(path := PATH) -> TrackData:
 	var f := FileAccess.open(path, FileAccess.READ)

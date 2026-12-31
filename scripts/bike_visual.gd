@@ -4,7 +4,11 @@ extends Node3D
 ## the rider really moves with the weight-shift input.
 
 const ORANGE := Color(0.95, 0.30, 0.04)
-const DARK := Color(0.045, 0.045, 0.05)
+const DARK := Color(0.03, 0.03, 0.035)
+const RUBBER := Color(0.035, 0.034, 0.033)
+const VISOR := Color(0.02, 0.02, 0.03)
+const CLOTH_O := Color(0.95, 0.30, 0.04, 0.99)
+const CLOTH_B := Color(0.05, 0.16, 0.42, 0.99)
 const METAL := Color(0.55, 0.56, 0.58)
 const WHITE := Color(0.92, 0.92, 0.9)
 const BLUE := Color(0.05, 0.16, 0.42)
@@ -19,6 +23,9 @@ var head: Node3D
 var seg := {}
 var swing: Array[MeshInstance3D] = []
 var forks: Array[MeshInstance3D] = []
+var chain: MeshInstance3D
+var chain2: MeshInstance3D
+var roost: CPUParticles3D
 var dust: CPUParticles3D
 var mats := {}
 
@@ -29,13 +36,26 @@ func _ready() -> void:
 	_rider()
 	_dust()
 
-func mat(c: Color, rough := 0.55, metal := 0.0) -> StandardMaterial3D:
-	var k := [c, rough, metal]
+func mat(c: Color, rough := 0.55, metal := 0.0, clear := 0.0) -> StandardMaterial3D:
+	var k := [c, rough, metal, clear]
 	if not mats.has(k):
 		var m := World.flat_mat(c, rough)
 		m.metallic = metal
+		if clear > 0.0:
+			m.clearcoat_enabled = true
+			m.clearcoat = clear
+			m.clearcoat_roughness = 0.15
 		mats[k] = m
 	return mats[k]
+
+## Plastics are glossy with a clear coat, metal is metal, rubber and cloth are dull.
+func surf(c: Color) -> StandardMaterial3D:
+	if c == METAL: return mat(c, 0.32, 0.9)
+	if c == RUBBER: return mat(c, 0.9)
+	if c == CLOTH_O or c == CLOTH_B: return mat(c, 0.85)
+	if c == DARK: return mat(c, 0.82)
+	if c == ORANGE or c == WHITE or c == BLUE: return mat(c, 0.38, 0.0, 0.4)
+	return mat(c)
 
 func box(p: Node3D, size: Vector3, at: Vector3, c: Color, rx := 0.0) -> MeshInstance3D:
 	var m := BoxMesh.new()
@@ -43,7 +63,7 @@ func box(p: Node3D, size: Vector3, at: Vector3, c: Color, rx := 0.0) -> MeshInst
 	return _put(p, m, at, c, rx)
 
 func _put(p: Node3D, m: PrimitiveMesh, at: Vector3, c: Color, rx := 0.0) -> MeshInstance3D:
-	m.material = mat(c, 0.35 if c == METAL else 0.6, 0.6 if c == METAL else 0.0)
+	m.material = surf(c)
 	var n := MeshInstance3D.new()
 	n.mesh = m
 	n.position = at
@@ -83,7 +103,7 @@ func panel(p: Node3D, side: PackedVector2Array, half_w: float, c: Color, taper :
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = mat(c)
+	mi.material_override = surf(c)
 	p.add_child(mi)
 
 func _wheel(r: float, w: float) -> Node3D:
@@ -91,7 +111,7 @@ func _wheel(r: float, w: float) -> Node3D:
 	body.add_child(n)
 	var tm := TorusMesh.new()
 	tm.outer_radius = r - 0.01; tm.inner_radius = r - w; tm.rings = 24; tm.ring_segments = 8
-	_put(n, tm, Vector3.ZERO, DARK).rotation.z = PI / 2
+	_put(n, tm, Vector3.ZERO, RUBBER).rotation.z = PI / 2
 	var rim := TorusMesh.new()
 	rim.outer_radius = r - w + 0.015; rim.inner_radius = r - w - 0.02; rim.rings = 24; rim.ring_segments = 6
 	_put(n, rim, Vector3.ZERO, METAL).rotation.z = PI / 2
@@ -103,7 +123,7 @@ func _wheel(r: float, w: float) -> Node3D:
 		for s in [-0.035, 0.035]:
 			var a := TAU * (i + (0.5 if s > 0 else 0.0)) / 22
 			st.append_from(b, 0, Transform3D(Basis(Vector3.RIGHT, a), Basis(Vector3.RIGHT, a) * Vector3(s, r - 0.012, 0)))
-	_mi(n, st.commit(), DARK)
+	_mi(n, st.commit(), RUBBER)
 	st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	b = BoxMesh.new()
@@ -120,7 +140,7 @@ func _wheel(r: float, w: float) -> Node3D:
 func _mi(p: Node3D, m: Mesh, c: Color) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
-	mi.material_override = mat(c, 0.5)
+	mi.material_override = surf(c)
 	p.add_child(mi)
 
 func _seg(p: Node3D, r0: float, r1: float, c: Color) -> MeshInstance3D:
@@ -148,6 +168,14 @@ func _bike() -> void:
 	rear_wheel = _wheel(0.34, 0.115)
 	front_wheel = _wheel(0.355, 0.09)
 	for s in 2: swing.append(_seg(body, 0.035, 0.028, METAL))
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.125; disc.bottom_radius = 0.125; disc.height = 0.006; disc.radial_segments = 24
+	_put(front_wheel, disc, Vector3(-0.07, 0, 0), METAL).rotation.z = PI / 2
+	var spr := CylinderMesh.new()
+	spr.top_radius = 0.11; spr.bottom_radius = 0.11; spr.height = 0.008; spr.radial_segments = 24
+	_put(rear_wheel, spr, Vector3(-0.085, 0, 0), METAL).rotation.z = PI / 2
+	chain = _seg(body, 0.012, 0.012, DARK)
+	chain2 = _seg(body, 0.012, 0.012, DARK)
 	# engine and frame
 	box(body, Vector3(0.24, 0.26, 0.30), Vector3(0, -0.24, -0.02), Color(0.16, 0.16, 0.17))
 	box(body, Vector3(0.17, 0.26, 0.17), Vector3(0, -0.02, -0.10), METAL, 0.25)
@@ -158,9 +186,16 @@ func _bike() -> void:
 		var g := _seg(body, 0.02, 0.02, METAL)
 		span(g, Vector3(0.03 * s, 0.16, -0.42), Vector3(0.09 * s, -0.36, -0.14))
 		box(body, Vector3(0.14, 0.02, 0.05), Vector3(0.2 * s, -0.34, 0.08), METAL)
-	# exhaust
-	var e := _seg(body, 0.03, 0.03, METAL)
-	span(e, Vector3(0.13, 0.02, -0.16), Vector3(0.14, 0.05, 0.28))
+	# exhaust header curls out of the cylinder head, then runs back to the can
+	var hd := box(body, Vector3(0.16, 0.14, 0.16), Vector3(0, 0.14, -0.08), METAL, 0.25)
+	hd.material_override = mat(Color(0.35, 0.36, 0.38), 0.5, 0.8)
+	var pipe := [Vector3(0.02, 0.10, -0.20), Vector3(0.12, 0.04, -0.30), Vector3(0.17, -0.08, -0.22), Vector3(0.16, -0.06, 0.0), Vector3(0.14, 0.05, 0.28)]
+	for i in pipe.size() - 1:
+		var e := _seg(body, 0.03, 0.03, METAL)
+		span(e, pipe[i], pipe[i + 1])
+	# rear shock and linkage
+	var shock := _seg(body, 0.045, 0.03, Color(0.95, 0.75, 0.08))
+	span(shock, Vector3(0, 0.22, 0.12), Vector3(0, -0.28, 0.26))
 	var can := _seg(body, 0.055, 0.065, METAL)
 	span(can, Vector3(0.14, 0.05, 0.28), Vector3(0.15, 0.20, 0.72))
 	# plastics: side view coordinates are (z, y)
@@ -182,6 +217,7 @@ func _bike() -> void:
 		var b := _seg(steer_node, 0.012, 0.012, METAL)
 		span(b, Vector3(0.05 * s, 0.04, 0.0), Vector3(0.13 * s, 0.17, 0.09))
 	box(steer_node, Vector3(0.22, 0.24, 0.03), Vector3(0, 0.05, -0.09), WHITE, -0.35)
+	box(steer_node, Vector3(0.2, 0.06, 0.06), Vector3(0, 0.19, 0.10), ORANGE)
 	var l := Label3D.new()
 	l.text = "7"
 	l.font_size = 96
@@ -194,10 +230,10 @@ func _bike() -> void:
 
 func _rider() -> void:
 	for s in ["L", "R"]:
-		seg["thigh" + s] = _seg(body, 0.085, 0.062, BLUE)
+		seg["thigh" + s] = _seg(body, 0.085, 0.062, CLOTH_B)
 		seg["shin" + s] = _seg(body, 0.062, 0.05, DARK)
-		seg["uarm" + s] = _seg(body, 0.068, 0.054, ORANGE)
-		seg["farm" + s] = _seg(body, 0.054, 0.04, ORANGE)
+		seg["uarm" + s] = _seg(body, 0.068, 0.054, CLOTH_O)
+		seg["farm" + s] = _seg(body, 0.054, 0.04, CLOTH_O)
 		seg["boot" + s] = box(body, Vector3(0.09, 0.09, 0.27), Vector3.ZERO, WHITE)
 		var hand := SphereMesh.new()
 		hand.radius = 0.048; hand.height = 0.09; hand.radial_segments = 8; hand.rings = 4
@@ -205,25 +241,29 @@ func _rider() -> void:
 		var kn := SphereMesh.new()
 		kn.radius = 0.066; kn.height = 0.13; kn.radial_segments = 8; kn.rings = 4
 		seg["knee" + s] = _put(body, kn, Vector3.ZERO, WHITE)
+		var el := SphereMesh.new()
+		el.radius = 0.052; el.height = 0.1; el.radial_segments = 8; el.rings = 4
+		seg["elbow" + s] = _put(body, el, Vector3.ZERO, CLOTH_O)
 	var tm := CapsuleMesh.new()
 	tm.radius = 0.155; tm.height = 0.62; tm.radial_segments = 10; tm.rings = 3
-	torso = _put(body, tm, Vector3.ZERO, ORANGE)
+	torso = _put(body, tm, Vector3.ZERO, CLOTH_O)
 	var hm := CapsuleMesh.new()
 	hm.radius = 0.13; hm.height = 0.34; hm.radial_segments = 10; hm.rings = 3
-	hips = _put(body, hm, Vector3.ZERO, BLUE)
+	hips = _put(body, hm, Vector3.ZERO, CLOTH_B)
 	head = Node3D.new()
 	body.add_child(head)
 	var sm := SphereMesh.new()
 	sm.radius = 0.145; sm.height = 0.30; sm.radial_segments = 14; sm.rings = 8
-	_put(head, sm, Vector3.ZERO, WHITE)
+	_put(head, sm, Vector3.ZERO, WHITE).material_override = mat(WHITE, 0.2, 0.0, 1.0)
 	box(head, Vector3(0.17, 0.11, 0.15), Vector3(0, -0.085, -0.115), WHITE)
-	box(head, Vector3(0.21, 0.085, 0.05), Vector3(0, 0.01, -0.125), DARK)
+	box(head, Vector3(0.21, 0.085, 0.05), Vector3(0, 0.01, -0.125), VISOR).material_override = mat(VISOR, 0.08, 1.0)
 	box(head, Vector3(0.21, 0.02, 0.19), Vector3(0, 0.115, -0.17), ORANGE, 0.2)
 	box(head, Vector3(0.05, 0.02, 0.24), Vector3(0, 0.148, 0.0), ORANGE)
+	box(head, Vector3(0.23, 0.03, 0.26), Vector3(0, 0.03, 0.0), DARK)   # goggle strap
 
 func _dust() -> void:
 	dust = CPUParticles3D.new()
-	dust.amount = 36
+	dust.amount = 48
 	dust.lifetime = 1.0
 	dust.local_coords = false
 	dust.emitting = false
@@ -238,10 +278,10 @@ func _dust() -> void:
 	c.add_point(Vector2(0, 0.3)); c.add_point(Vector2(1, 1))
 	dust.scale_amount_curve = c
 	var g := Gradient.new()
-	g.set_color(0, Color(0.55, 0.40, 0.26, 0.42)); g.set_color(1, Color(0.62, 0.48, 0.34, 0.0))
+	g.set_color(0, Color(0.50, 0.36, 0.22, 0.55)); g.set_color(1, Color(0.60, 0.48, 0.36, 0.0))
 	dust.color_ramp = g
 	var q := QuadMesh.new()
-	q.size = Vector2(0.9, 0.9)
+	q.size = Vector2(1.1, 1.1)
 	var gt := GradientTexture2D.new()
 	gt.width = 64; gt.height = 64
 	gt.fill = GradientTexture2D.FILL_RADIAL
@@ -255,12 +295,32 @@ func _dust() -> void:
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	m.billboard_keep_scale = true  # unborn particles have scale 0; without this they show as a black disc
 	m.vertex_color_use_as_albedo = true
-	m.albedo_texture = gt
+	m.albedo_texture = World.tex("puff")
 	q.material = m
 	dust.mesh = q
 	dust.position = Vector3(0, -0.7, 0.75)
 	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dust)
+	roost = CPUParticles3D.new()
+	roost.amount = 30
+	roost.lifetime = 0.9
+	roost.local_coords = false
+	roost.emitting = false
+	roost.direction = Vector3(0, 0.9, 1)
+	roost.spread = 28
+	roost.initial_velocity_min = 4.0
+	roost.initial_velocity_max = 9.0
+	roost.gravity = Vector3(0, -14, 0)
+	roost.scale_amount_min = 0.5
+	roost.scale_amount_max = 1.4
+	roost.angular_velocity_min = -300
+	roost.angular_velocity_max = 300
+	var rb := BoxMesh.new()
+	rb.size = Vector3(0.06, 0.04, 0.05)
+	rb.material = World.flat_mat(Color(0.22, 0.13, 0.06), 0.95)
+	roost.mesh = rb
+	roost.position = Vector3(0, -0.7, 0.7)
+	add_child(roost)
 
 func pose(b: BikeSim, p: Vector3, yaw: float, pitch: float) -> void:
 	var bas := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
@@ -283,8 +343,11 @@ func pose(b: BikeSim, p: Vector3, yaw: float, pitch: float) -> void:
 		var s := -1.0 if i == 0 else 1.0
 		span(swing[i], Vector3(0.09 * s, -0.24, 0.16), rear_wheel.position + Vector3(0.08 * s, 0, 0))
 		span(forks[i], front_wheel.position - steer_node.position + Vector3(0.095 * s, 0, 0), Vector3(0.095 * s, 0.12, 0.05))
+	span(chain, Vector3(-0.085, -0.14, 0.02), rear_wheel.position + Vector3(-0.085, 0.11, 0))
+	span(chain2, Vector3(-0.085, -0.30, 0.02), rear_wheel.position + Vector3(-0.085, -0.11, 0))
 	_pose_rider(b)
 	dust.emitting = b.contact[1] and not b.is_crashed and (b.throttle > 0.3 and b.speed() > 2.0 or absf(b.slip) > 2.5)
+	roost.emitting = b.contact[1] and not b.is_crashed and (b.throttle > 0.6 and b.speed() > 3.0 or b.wheelspin > 0.3)
 
 func _pose_rider(b: BikeSim) -> void:
 	# standing in the air and over bumps, sitting in corners
@@ -320,4 +383,5 @@ func _pose_rider(b: BikeSim) -> void:
 		var el := knee(sh, hand, 0.30, 0.30, Vector3(1.0 * s, 0.65, 0.1))
 		span(seg["uarm" + k], sh, el)
 		span(seg["farm" + k], el, hand)
+		seg["elbow" + k].position = el
 		seg["hand" + k].position = hand

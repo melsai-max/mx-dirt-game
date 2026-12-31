@@ -124,6 +124,7 @@ func _init() -> void:
 					nd[j * nx + k] = d
 					near[j * nx + k] = i
 	var hs := PackedFloat32Array(); hs.resize(nx * nz)
+	var acr := PackedFloat32Array(); acr.resize(nx * nz)
 	var ms := PackedFloat32Array(); ms.resize(nx * nz)
 	for j in nz:
 		for k in nx:
@@ -136,6 +137,7 @@ func _init() -> void:
 			var d := sqrt(nd[q])
 			var t := (c2[(i + 1) % cnt] - c2[posmod(i - 1, cnt)]).normalized()
 			var side := (p - c2[i]).dot(Vector2(-t.y, t.x)) # + = right of travel
+			acr[q] = side
 			var w := 1.0 - smoothstep(HALF_W, HALF_W + BLEND, d)
 			var berm := 2.1 * absf(bank[i]) * smoothstep(0.5, 6.5, side * signf(bank[i]))
 			hs[q] = lerpf(bh, base_h(c2[i].x, c2[i].y) + feat_h[i] + berm, w)
@@ -144,7 +146,7 @@ func _init() -> void:
 	for i in cnt: ctr.append(Vector3(c2[i].x, base_h(c2[i].x, c2[i].y) + feat_h[i], c2[i].y))
 	var f := FileAccess.open("res://data/track1.bin", FileAccess.WRITE)
 	f.store_var({"nx": nx, "nz": nz, "cell": CELL, "origin": Vector2(X0, Z0), "heights": hs, "mask": ms,
-		"center": ctr, "spacing": sp, "curvature": curv, "features": info})
+		"center": ctr, "spacing": sp, "curvature": curv, "features": info, "near": near, "across": acr})
 	f.close()
 	print("baked: %.0f m, %d x %d" % [total, nx, nz])
 	quit()

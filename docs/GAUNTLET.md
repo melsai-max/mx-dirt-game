@@ -23,6 +23,20 @@ De criticus heeft de reparaties niet opnieuw gekeurd; ze zijn gedekt door tests.
 Elke garantie is uitgezet om te zien of een test rood wordt: preload, valregels, loop-hulp, grondblokkering,
 rondecontrole, demping, veer, grip, afsnijden, straf na val, hulp in de lucht, gewicht, opslaan. Alle gevangen.
 
+## Beeldpas (fotorealistischer)
+PBR-terrein met normal maps en sporen langs de baan, luchtshader met zon en wolken, zachte schaduwen,
+dennen van takkaarten, gras met wind, glans en clearcoat op de motor, roost en stof, vignet.
+Gemeten vanaf de rijcamera (`tests/metrics.gd`), ergste beeld in 20 s per stand:
+
+| Stand | Tekenopdrachten | Driehoeken | Resolutie |
+|---|---|---|---|
+| Laag | 384 | 288k | 62% |
+| Normaal | 396 | 274k | 80% |
+| Hoog | 384 | 247k | 100% |
+
+Voor de LOD- en boomblokken was dit 655k in elke stand. Wereld bouwen: 271 ms op de bouwmachine.
+Fps op de telefoon blijft onbekend tot er iemand rijdt; daarom staat de stand in het menu.
+
 ## Open
 - Preload geeft hoogte, maar nauwelijks een snellere ronde (gemeten door de criticus voor de reparaties).
 - Zachte blokken remmen, maar bewegen niet als je ze raakt.
