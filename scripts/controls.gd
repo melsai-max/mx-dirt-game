@@ -8,7 +8,8 @@ signal pause_pressed
 signal reset_pressed
 
 const STEER_RANGE := 95.0
-const LEAN_RANGE := 80.0
+const LEAN_RANGE := 92.0
+const LEAN_DEAD := 0.3
 const GAS_R := 92.0
 const BRAKE_R := 66.0
 
@@ -20,12 +21,9 @@ var sensitivity := 1.0
 var active := true
 var used_touch := false
 var left_id := -1
-var right_id := -1
+var rights := {}         # finger -> {at, now, kind: gas|brake|lean}
 var left_at := Vector2.ZERO
 var left_now := Vector2.ZERO
-var right_at := Vector2.ZERO
-var right_now := Vector2.ZERO
-var right_kind := ""      # gas, brake, lean
 var inset := Vector2(28, 0)
 
 func _ready() -> void:
@@ -39,8 +37,7 @@ func reset_pos() -> Vector2: return Vector2(size.x - inset.x - 122, 46)
 
 func release_all() -> void:
 	left_id = -1
-	right_id = -1
-	right_kind = ""
+	rights.clear()
 
 func _input(e: InputEvent) -> void:
 	if not active: return
@@ -53,12 +50,11 @@ func _input(e: InputEvent) -> void:
 			if p.x < size.x * 0.45:
 				if left_id < 0:
 					left_id = e.index; left_at = p; left_now = p
-			elif right_id < 0:
-				right_id = e.index; right_at = p; right_now = p
-				right_kind = _kind(p)
+			else:
+				rights[e.index] = {"at": p, "now": p, "kind": _kind(p)}
 		else:
 			if e.index == left_id: left_id = -1
-			if e.index == right_id: right_id = -1; right_kind = ""
+			rights.erase(e.index)
 	elif e is InputEventScreenDrag:
 		var p: Vector2 = get_global_transform_with_canvas().affine_inverse() * e.position
 		if e.index == left_id:
@@ -66,10 +62,14 @@ func _input(e: InputEvent) -> void:
 			# the anchor follows a thumb that slides too far, so turning back is instant
 			var d := left_now.x - left_at.x
 			if absf(d) > STEER_RANGE: left_at.x = left_now.x - signf(d) * STEER_RANGE
-		if e.index == right_id:
-			right_now = p
-			var d := right_now.y - right_at.y
-			if absf(d) > LEAN_RANGE: right_at.y = right_now.y - signf(d) * LEAN_RANGE
+		if rights.has(e.index):
+			var r: Dictionary = rights[e.index]
+			r.now = p
+			var d: float = p.y - r.at.y
+			if absf(d) > LEAN_RANGE: r.at.y = p.y - signf(d) * LEAN_RANGE
+			# sliding onto the other pedal switches to it
+			if r.kind != "brake" and p.distance_to(brake_pos()) < BRAKE_R: r.kind = "brake"; r.at = p
+			elif r.kind != "gas" and p.distance_to(gas_pos()) < GAS_R: r.kind = "gas"; r.at = p
 
 func _kind(p: Vector2) -> String:
 	var g := p.distance_to(gas_pos())
@@ -78,17 +78,21 @@ func _kind(p: Vector2) -> String:
 	if g < GAS_R * 1.45: return "gas"
 	return "lean"
 
-func _process(_d: float) -> void:
+func _process(dt: float) -> void:
 	steer = 0; throttle = 0; brake = 0; lean = 0
 	if active:
 		if left_id >= 0:
 			var x := clampf((left_now.x - left_at.x) / STEER_RANGE * sensitivity, -1, 1)
 			steer = signf(x) * pow(absf(x), 1.25)
-		if right_id >= 0:
-			throttle = 1.0 if right_kind == "gas" else 0.0
-			brake = 1.0 if right_kind == "brake" else 0.0
-			var y := (right_now.y - right_at.y) / LEAN_RANGE
-			lean = signf(y) * clampf((absf(y) - 0.18) / 0.82, 0, 1)
+		for r in rights.values():
+			if r.kind == "gas": throttle = 1.0
+			if r.kind == "brake": brake = 1.0
+			var y: float = (r.now.y - r.at.y) / LEAN_RANGE
+			var l := signf(y) * clampf((absf(y) - LEAN_DEAD) / (1.0 - LEAN_DEAD), 0, 1)
+			if absf(l) > absf(lean): lean = l
+			# a resting thumb drifts: let its zero point follow slowly
+			if absf(y) < LEAN_DEAD: r.at.y = move_toward(r.at.y, r.now.y, dt * 30.0)
+		if brake > 0.0: throttle = 0.0
 		_pad()
 	queue_redraw()
 
@@ -135,11 +139,11 @@ func _draw() -> void:
 	draw_arc(knob, 40, 0, TAU, 40, line, 3, true)
 	# gas and brake
 	var g := gas_pos()
-	draw_circle(g, GAS_R, Color(0.95, 0.30, 0.04, 0.85 if right_kind == "gas" else 0.42))
+	draw_circle(g, GAS_R, Color(0.95, 0.30, 0.04, 0.85 if throttle > 0.0 else 0.42))
 	draw_arc(g, GAS_R, 0, TAU, 64, line, 3, true)
 	_txt(g, "GAS", 34)
 	var b := brake_pos()
-	draw_circle(b, BRAKE_R, Color(0.75, 0.08, 0.06, 0.85) if right_kind == "brake" else ink)
+	draw_circle(b, BRAKE_R, Color(0.75, 0.08, 0.06, 0.85) if brake > 0.0 else ink)
 	draw_arc(b, BRAKE_R, 0, TAU, 48, line, 3, true)
 	_txt(b, "REM", 26)
 	# weight gauge next to the thumb

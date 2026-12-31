@@ -7,6 +7,7 @@ extends RefCounted
 signal landed(air_time: float, quality: float, flips: int)
 signal crashed(reason: String)
 signal popped(power: float)
+signal lap_voided
 
 const DT := 1.0 / 120.0
 const G := 12.5
@@ -30,6 +31,8 @@ const TURN_R := 4.2
 const AIR_PITCH := 8.0
 const POP := 3.0
 const CRASH_TIME := 1.6
+const HARD_LANDING := 19.0
+const OFF_TRACK := 22.0     # further out than this, progress waits until the rider is back
 
 var track: TrackData
 # inputs, -1..1 / 0..1
@@ -69,6 +72,7 @@ var lap := 0
 var lap_time := 0.0
 var last_lap := 0.0
 var lap_valid := true
+var off_steps := 0
 var time := 0.0
 
 func _init(t: TrackData, start_idx := 0) -> void:
@@ -190,7 +194,7 @@ func step() -> void:
 			if want > maxf_: wheelspin = minf(wheelspin + DT * 8.0, 1.0)
 			var f := minf(want, maxf_)
 			acc += tr * (f / MASS)
-			torque += rt.dot(rear_c.cross(tr * f)) * 0.42
+			torque += rt.dot(rear_c.cross(tr * f)) * 0.55
 		if brake > 0.0:
 			var b := minf(BRAKE_ACC * brake * grip * minf(ld, 1.2), absf(v) / DT)
 			acc -= t * b * signf(v)
@@ -210,7 +214,7 @@ func step() -> void:
 		roll = lerpf(roll, clampf(lean_to, -0.95, 0.95), 1.0 - exp(-DT * 9.0))
 		whip = lerpf(whip, 0.0, 1.0 - exp(-DT * 10.0))
 		# body weight, and a helping hand against looping out / going over the bars
-		torque += lean_s * MASS * G * 0.13
+		torque += lean_s * MASS * G * 0.34
 		var rel := wrapf(pitch - asin(clampf(t.y, -1, 1)), -PI, PI)
 		if contact[0] != contact[1]:
 			var over := maxf(absf(rel) - 0.35, 0.0) * signf(rel)
@@ -225,13 +229,20 @@ func step() -> void:
 		_preload_air()
 		yaw_rate *= exp(-DT * 1.2)
 		var pr := lean_s * AIR_PITCH + throttle * 0.5 - brake * 1.4
-		if absf(lean_s) < 0.15:
-			# hands off: the nose follows the flight path
+		# the nose follows the flight path; fades out as the rider takes over, so a thumb
+		# that sags a little does not switch it off
+		var help := assist * (1.0 - smoothstep(0.2, 0.75, absf(lean_s)))
+		if help > 0.0:
 			var path := atan2(vel.y, maxf(Vector2(vel.x, vel.z).length(), 3.0)) * 0.85
-			pr += (wrapf(path - pitch, -PI, PI) * 11.0 - pitch_rate * 3.5) * assist
+			pr += (wrapf(path - pitch, -PI, PI) * 11.0 - pitch_rate * 3.5) * help
 		pitch_rate += pr * DT
 		pitch_rate *= exp(-DT * 1.7)
-		whip = lerpf(whip, steer_s * 1.05, 1.0 - exp(-DT * (3.2 if absf(steer_s) > 0.1 else 6.5)))
+		var whip_to := steer_s * 1.05
+		var whip_rate := 3.2 if absf(steer_s) > 0.1 else 6.5
+		if vel.y < 0.0 and pos.y - track.height(pos.x, pos.z) - 0.9 < -vel.y * 0.4:
+			whip_to *= 1.0 - assist   # assist straightens the bike just before touchdown
+			whip_rate = lerpf(whip_rate, 9.0, assist)
+		whip = lerpf(whip, whip_to, 1.0 - exp(-DT * whip_rate))
 		roll = lerpf(roll, 0.0, 1.0 - exp(-DT * 4.0))
 		acc -= vel * 0.012
 	vel += acc * DT
@@ -241,6 +252,8 @@ func step() -> void:
 	pitch += pitch_rate * DT
 	yaw = wrapf(yaw + yaw_rate * DT, -PI, PI)
 	_unstick()
+	_obstacles()
+	if is_crashed: return
 	var vf := vel.dot(forward())
 	spin[0] += vf / R * DT
 	spin[1] += (vf + wheelspin * 14.0) / R * DT
@@ -287,10 +300,11 @@ func _land(n: Vector3, fw: Vector3) -> bool:
 	pitch = slope + diff
 	if diff < -0.75: crash("neus in de grond"); return true
 	if diff > 1.1: crash("te ver achterover"); return true
-	if absf(whip) > 0.7: crash("dwars geland"); return true
-	if hit > 15.5: crash("te hard geland"); return true
+	if absf(whip) > 0.8: crash("dwars geland"); return true
+	if hit > HARD_LANDING: crash("te hard geland"); return true
 	var q := clampf(1.0 - absf(diff) / 0.75 * 0.6 - absf(whip) * 0.6 - maxf(hit - 4.0, 0.0) / 14.0, 0.0, 1.0)
-	vel *= lerpf(0.86, 1.0, clampf(q * 1.5, 0.0, 1.0))
+	vel *= lerpf(0.80, 1.0, clampf(q * 1.5, 0.0, 1.0))
+	vel += flat * 1.5 * smoothstep(0.7, 1.0, q)   # a clean landing carries speed
 	if air_time > 0.35: landed.emit(air_time, q, flips)
 	return false
 
@@ -317,6 +331,7 @@ func _step_crashed() -> void:
 	pos += vel * DT
 	pitch += pitch_rate * DT
 	roll = lerpf(roll, 1.35, DT * 4.0)
+	if not track.inside(pos, 1.0): vel = Vector3(0, vel.y, 0)
 	var h := track.height(pos.x, pos.z) + 0.45
 	if pos.y < h:
 		pos.y = h
@@ -328,15 +343,42 @@ func _step_crashed() -> void:
 	contact = [false, false]
 	if crash_t > CRASH_TIME: respawn()
 
+## Trees stop you, foam blocks only slow you down.
+func _obstacles() -> void:
+	for o in track.obstacles_near(pos):
+		var d := Vector2(pos.x - o.x, pos.z - o.y)
+		var r: float = absf(o.z)
+		if d.length_squared() > r * r: continue
+		var above := pos.y - track.height(pos.x, pos.z)
+		if o.z > 0.0:
+			if above > 7.0: continue
+			var n := d.normalized()
+			var v_in := -(vel.x * n.x + vel.z * n.y)
+			if v_in > 5.0: crash("tegen een boom")
+			pos.x = o.x + n.x * r
+			pos.z = o.y + n.y * r
+			if v_in > 0.0: vel += Vector3(n.x, 0, n.y) * v_in
+		elif above < 1.3:
+			vel *= exp(-DT * 5.0)
+
 func _progress() -> void:
 	if not track.inside(pos):
 		respawn()
 		return
 	var n := track.count()
-	var ni := track.nearest(pos, idx)
+	# Follow the leg we are on, even when running wide. Only when really away from it does
+	# progress wait, and then the rider must be back ON the track before it moves again.
+	var ni := track.nearest_local(pos, idx)
+	if track.dist2_to(ni, pos) > OFF_TRACK * OFF_TRACK:
+		off_steps += 1
+		if off_steps % 12 != 0: return
+		ni = track.nearest(pos)
+		if track.dist2_to(ni, pos) > 7.0 * 7.0: return
+	off_steps = 0
 	var d := posmod(ni - idx + n / 2, n) - n / 2
-	if absi(d) > 40: lap_valid = false     # cut across the infield
-	if track.dist2_to(ni, pos) > 40.0 * 40.0: return
+	if d > 40 and lap_valid:
+		lap_valid = false                  # cut across the infield
+		lap_voided.emit()
 	var crossed := d > 0 and ni < idx
 	idx = ni
 	progress += d * track.spacing

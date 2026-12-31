@@ -196,45 +196,13 @@ func _tree_mesh() -> ArrayMesh:
 	return st.commit()
 
 func _scenery() -> void:
-	var t := track
-	var n := t.count()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 11
-	var trees := []
-	var tries := 0
-	while trees.size() < 260 and tries < 3000:
-		tries += 1
-		var p := Vector3(rng.randf_range(-147, 147), 0, rng.randf_range(-97, 105))
-		if sqrt(t.dist2_to(t.nearest(p), p)) < 14.0: continue
-		if absf(p.x) < 118 and absf(p.z) < 70 and rng.randf() < 0.72: continue
-		p.y = t.height(p.x, p.z) - 0.1
-		var s := rng.randf_range(0.8, 1.7)
-		trees.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.25), s)), p))
-	_multi(_tree_mesh(), trees)
-	# foam blocks: outside of every corner, and both sides of every obstacle
-	var blocks := []
-	var cols := []
-	var put := func(i: int, side: float, c: Color):
-		var d := t.dir_at(i)
-		var r := Vector3(-d.z, 0, d.x)
-		var p := t.center[i] + r * side
-		p.y = t.height(p.x, p.z) + 0.22
-		blocks.append(Transform3D(Basis(Vector3.UP, atan2(-d.x, -d.z)), p))
-		cols.append(c)
-	for i in range(0, n, 5):
-		var c := t.curvature[i]
-		if absf(c) > 0.02:
-			put.call(i, 7.6 * signf(c), Color(0.95, 0.32, 0.06) if (i / 5) % 2 else Color(0.93, 0.93, 0.9))
-	for f in t.features:
-		for k in (4 if f.kind == "table" or f.kind == "double" else 2):
-			for s in [-6.2, 6.2]:
-				put.call((int(f.start) + k * 6) % n, s, Color(0.95, 0.75, 0.08))
+	_multi(_tree_mesh(), track.trees)
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.4, 0.5, 1.5)
 	var m := flat_mat(Color.WHITE)
 	m.vertex_color_use_as_albedo = true
 	bm.material = m
-	_multi(bm, blocks, cols)
+	_multi(bm, track.blocks.map(func(q): return q[0]), track.blocks.map(func(q): return q[1]))
 	_start_arch()
 
 func _start_arch() -> void:

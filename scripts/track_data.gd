@@ -23,6 +23,7 @@ static func load_baked(path := PATH) -> TrackData:
 	var t := TrackData.new()
 	for k in d:
 		t.set(k, d[k])
+	t._place_scenery()
 	return t
 
 ## Endless flat (or constantly sloped) ground, used by the physics tests.
@@ -78,23 +79,71 @@ func dist2_to(i: int, p: Vector3) -> float:
 	var c := center[i]
 	return (c.x - p.x) * (c.x - p.x) + (c.z - p.z) * (c.z - p.z)
 
-## Nearest centreline index. Searches near `hint` first; global only when far off.
-func nearest(p: Vector3, hint := -1) -> int:
-	var n := count()
+func nearest(p: Vector3) -> int:
 	var best := 0
 	var bd := INF
-	if hint >= 0:
-		for o in range(-12, 13):
-			var i := posmod(hint + o, n)
-			var d := dist2_to(i, p)
-			if d < bd:
-				bd = d
-				best = i
-		if bd < 14.0 * 14.0:
-			return best
-	for i in n:
+	for i in count():
 		var d := dist2_to(i, p)
 		if d < bd:
 			bd = d
 			best = i
 	return best
+
+## Nearest index within a few metres of `hint`: never jumps to a neighbouring leg.
+func nearest_local(p: Vector3, hint: int) -> int:
+	var n := count()
+	var best := hint
+	var bd := INF
+	for o in range(-12, 13):
+		var i := posmod(hint + o, n)
+		var d := dist2_to(i, p)
+		if d < bd:
+			bd = d
+			best = i
+	return best
+
+# --- scenery that can be hit; the world draws exactly these ---
+var trees := []     # Transform3D
+var blocks := []    # [Transform3D, Color]
+var _cells := {}    # Vector2i -> Array[Vector3(x, z, radius)], radius < 0 = soft
+
+func obstacles_near(p: Vector3) -> Array:
+	return _cells.get(Vector2i(floori(p.x / 4.0), floori(p.z / 4.0)), [])
+
+func _add_obstacle(x: float, z: float, r: float) -> void:
+	var a := absf(r)
+	for i in range(floori((x - a) / 4.0), floori((x + a) / 4.0) + 1):
+		for j in range(floori((z - a) / 4.0), floori((z + a) / 4.0) + 1):
+			_cells.get_or_add(Vector2i(i, j), []).append(Vector3(x, z, r))
+
+func _place_scenery() -> void:
+	var n := count()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var tries := 0
+	while trees.size() < 260 and tries < 3000:
+		tries += 1
+		var p := Vector3(rng.randf_range(-147, 147), 0, rng.randf_range(-97, 105))
+		if absf(p.x) < 118 and absf(p.z) < 70 and rng.randf() < 0.72: continue
+		var free := true
+		for i in range(0, n, 8):
+			if dist2_to(i, p) < 14.2 * 14.2: free = false; break
+		if not free: continue
+		p.y = height(p.x, p.z) - 0.1
+		var s := rng.randf_range(0.8, 1.7)
+		trees.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.25), s)), p))
+		_add_obstacle(p.x, p.z, 0.45 + 0.22 * s)
+	for i in range(0, n, 5):
+		var c := curvature[i]
+		if absf(c) > 0.02:
+			_block(i, 7.6 * signf(c), Color(0.95, 0.32, 0.06) if (i / 5) % 2 else Color(0.93, 0.93, 0.9))
+	for f in features:
+		for k in (4 if f.kind == "table" or f.kind == "double" else 2):
+			for s in [-6.2, 6.2]: _block((int(f.start) + k * 6) % n, s, Color(0.95, 0.75, 0.08))
+
+func _block(i: int, side: float, c: Color) -> void:
+	var d := dir_at(i)
+	var p := center[i] + Vector3(-d.z, 0, d.x) * side
+	p.y = height(p.x, p.z) + 0.22
+	blocks.append([Transform3D(Basis(Vector3.UP, atan2(-d.x, -d.z)), p), c])
+	_add_obstacle(p.x, p.z, -0.75)

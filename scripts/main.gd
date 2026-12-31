@@ -69,6 +69,7 @@ func _new_ride() -> void:
 		shake = 0.5
 		thud_p.play()
 		Input.vibrate_handheld(180))
+	bike.lap_voided.connect(func(): hud.say("Afgesneden: ronde telt niet", 2.2, Color(1, 0.55, 0.4)))
 	bike.popped.connect(func(_p): hud.say("Preload!", 0.8, Color(1, 0.85, 0.3)))
 	_snap()
 
@@ -108,7 +109,7 @@ func set_paused(on: bool) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if hud: set_paused(not paused)
-	elif what == NOTIFICATION_APPLICATION_PAUSED:
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if hud: set_paused(true)
 
 func _loop(path: String) -> AudioStreamPlayer:

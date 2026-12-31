@@ -133,7 +133,7 @@ static func clock(t: float) -> String:
 
 func refresh(b: BikeSim, best: float, dt: float) -> void:
 	speed_l.text = "%d km/u" % roundi(b.speed() * 3.6)
-	lap_l.text = "Ronde %d   %s\nLaatste   %s\nBeste   %s" % [b.lap + 1, clock(b.lap_time),
+	lap_l.text = "Ronde %d   %s\nLaatste   %s\nBeste   %s" % [b.lap + 1, clock(b.lap_time) + ("" if b.lap_valid else "  (telt niet)"),
 		clock(b.last_lap) if b.last_lap > 0 else "–", clock(best) if best > 0 else "–"]
 	msg_t -= dt
 	msg_l.visible = msg_t > 0

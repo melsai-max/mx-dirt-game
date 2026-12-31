@@ -12,7 +12,7 @@ func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("only="): only = a.substr(5)
-	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn"]:
+	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees"]:
 		if only == "" or only == m: call("t_" + m)
 	print("%d failed" % fails)
 	quit(fails)
@@ -33,7 +33,7 @@ func t_speed() -> void:
 	var p := b.pos
 	t = 0
 	while b.speed() > 0.3 and t < 10: b.step(); t += b.DT
-	bar("remweg", p.distance_to(b.pos) < 38 and b.respawns == 0, "%.1f m (<38)" % p.distance_to(b.pos))
+	bar("remweg", p.distance_to(b.pos) < 38 and p.distance_to(b.pos) > 14 and b.respawns == 0, "%.1f m (14-38)" % p.distance_to(b.pos))
 
 func t_turn() -> void:
 	for s in [1.0, -1.0]:
@@ -46,7 +46,7 @@ func t_turn() -> void:
 		var y := b.yaw
 		ride(b, 1.0)
 		var r := b.speed() / absf(wrapf(b.yaw - y, -PI, PI))
-		bar("bocht%+d" % s, r < 14 and signf(wrapf(b.yaw - y, -PI, PI)) == -s, "straal %.1f m bij %.0f km/u (<14)" % [r, b.speed() * 3.6])
+		bar("bocht%+d" % s, r < 14 and r > 9 and signf(wrapf(b.yaw - y, -PI, PI)) == -s, "straal %.1f m bij %.0f km/u (9-14)" % [r, b.speed() * 3.6])
 
 func t_rest() -> void:
 	var b := BikeSim.new(TrackData.make_flat())
@@ -134,7 +134,7 @@ func t_landings() -> void:
 	bar("achterwiel-eerst", _drop(0.5) == 0, "blijft overeind")
 	bar("neus-landing", _drop(-1.1) == 1, "valt")
 	bar("dwars-landing", _drop(0.0, 1.0) == 1, "valt")
-	bar("te-hard", _drop(0.0, 0.0, -18.0) == 1, "valt")
+	bar("te-hard", _drop(0.0, 0.0, -23.0) == 1, "valt")
 
 func t_flip() -> void:
 	var b := BikeSim.new(TrackData.make_flat())
@@ -167,3 +167,120 @@ func t_respawn() -> void:
 		for k in 120 * 5: a.drive(b); b.step()
 		if b.respawns > 1 or b.speed() < 4: bad.append(i)
 	bar("respawn", bad.size() <= 1, "%d plekken, problemen op %s" % [ceili(t.count() / 60.0), bad])
+
+func t_wheelie() -> void:
+	# full gas with the weight all the way back must lift the front, not flip the bike
+	var b := BikeSim.new(TrackData.make_flat())
+	b.throttle = 1; b.lean = 1
+	var top := 0.0
+	for i in 120 * 5: b.step(); top = maxf(top, b.pitch)
+	bar("wheelie", b.respawns == 0 and not b.is_crashed and top > 0.15 and top < 1.2, "neus tot %.0f graden, geen val (9-69)" % rad_to_deg(top))
+
+func t_slam() -> void:
+	# far harder than any jump: wheels must stop at the ground, not in it
+	var b := BikeSim.new(TrackData.make_flat())
+	b.pos.y = 1.5; b.vel = Vector3(0, -40, -10)
+	var low := INF
+	for i in 60: b.step(); low = minf(low, b.pos.y)
+	bar("bodem", low > 0.45, "laagste zwaartepunt %.2f m bij inslag met 40 m/s (>0.45)" % low)
+
+func t_suspension() -> void:
+	# a normal landing uses the travel, bottoms softly, and settles without pogoing
+	var b := BikeSim.new(TrackData.make_flat())
+	b.pos.y = 0.95; b.vel = Vector3(0, -5.0, -14)
+	var used := 0.0
+	var hop := 0.0
+	var last_move := 0.0
+	for i in 240:
+		b.step()
+		used = maxf(used, minf(b.comp[0], b.comp[1]))
+		if i > 60: hop = maxf(hop, b.pos.y)
+		if absf(b.vel.y) > 0.15: last_move = i / 120.0
+	bar("vering", used > 0.17 and used < 0.325 and hop < 0.86 and last_move < 0.6, "%.0f mm veerweg (170-325), rustig na %.2f s (<0.6), hoogste terugvering %.2f m (<0.86)" % [used * 1000, last_move, hop])
+
+func t_jumps() -> void:
+	# every big jump, several run-ups, every sensible release moment
+	var t := TrackData.load_baked()
+	var bad := []
+	var n := 0
+	for f in t.features:
+		if f.kind != "table" and f.kind != "double": continue
+		for run in [40, 70]:
+			for early in [0.25, 0.15, 0.05, -0.05]:
+				var b := BikeSim.new(t, f.start - run)
+				var a := Autopilot.new()
+				var lip: int = f.start + 17
+				var why := [""]
+				b.crashed.connect(func(r): why[0] = r)
+				n += 1
+				for i in 120 * 9:
+					a.drive(b)
+					var d := (posmod(lip - b.idx + 400, t.count()) - 400) * t.spacing
+					var tt := d / maxf(b.speed(), 1.0)
+					b.lean = 1.0 if tt < early + 0.4 and tt > early else 0.0
+					b.step()
+					if d < -60 or why[0] != "": break
+				if why[0] != "": bad.append("%d/%d/%.2f %s" % [f.start, run, early, why[0]])
+	bar("alle-sprongen", bad.is_empty(), "%d combinaties, gevallen: %s" % [n, bad])
+
+func t_sloppy() -> void:
+	# a human: 0.2 s late, noisy steering, a thumb that sags
+	var t := TrackData.load_baked()
+	for bias in [0.0, 0.2, -0.2]:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		var b := BikeSim.new(t)
+		var a := Autopilot.new()
+		a.skill = 0.9
+		var q := []
+		var noise := 0.0
+		for i in 120 * 125:
+			a.drive(b)
+			if i % 30 == 0: noise = rng.randf_range(-0.2, 0.2)
+			q.append([b.steer + noise, b.throttle, b.brake])
+			var u: Array = q.pop_front() if q.size() > 24 else [0.0, 0.0, 0.0]
+			b.steer = u[0]; b.throttle = u[1]; b.brake = u[2]; b.lean = bias
+			b.step()
+		bar("slordige-rijder%+.1f" % bias, b.respawns <= 2 and b.lap >= 1, "%d keer gevallen in 2 min (<=2), %d ronden" % [b.respawns, b.lap])
+
+func t_wide() -> void:
+	var t := TrackData.load_baked()
+	# 18 m outside the track, all the way along the first straight: still your lap
+	var b := BikeSim.new(t, 20)
+	for i in range(20, 300):
+		var d := t.dir_at(i)
+		b.pos = t.center[i] + Vector3(d.z, 0, -d.x) * 18.0
+		b._progress()
+	bar("wijd-rijden-mag", b.lap_valid and absi(b.idx - 299) < 6, "index %d" % b.idx)
+	# straight across to the next leg: not your lap
+	b = BikeSim.new(t, 150)
+	var to := t.center[150] + Vector3(0, 0, -36)
+	var other := t.nearest(to)
+	for k in 200:
+		b.pos = t.center[150].lerp(t.center[other], minf(k / 150.0, 1.0))
+		b._progress()
+	bar("afsnijden-telt-niet", not b.lap_valid and b.idx == other, "index 150 -> %d" % b.idx)
+	var from: int = t.features[1].start + 30   # halfway a jump: goes back to before it
+	b = BikeSim.new(t, from)
+	b.progress = 200
+	b.crash("test")
+	ride(b, 1.7)
+	bar("val-kost-afstand", 200 - b.progress > 20 and absf((200 - b.progress) - posmod(from - b.idx, t.count()) * t.spacing) < 1.0, "%.1f m terug" % (200 - b.progress))
+
+func t_trees() -> void:
+	var t := TrackData.load_baked()
+	var hit := 0
+	# trees in the outer rim are beyond the reset line
+	var reach := t.trees.filter(func(q): return t.inside(q.origin, 14.0))
+	for k in 20:
+		var p: Vector3 = reach[k * reach.size() / 20].origin
+		var b := BikeSim.new(t, 0)
+		b.yaw = 0
+		b.pos = p + Vector3(0, 0, 4)
+		b.pos.y = t.height(b.pos.x, b.pos.z) + 0.9
+		b.vel = Vector3(0, 0, -12)
+		var w := [""]
+		b.crashed.connect(func(r): w[0] = r)
+		for i in 60: b.step()
+		if w[0] == "tegen een boom": hit += 1
+	bar("bomen-zijn-hard", hit >= 18, "%d van 20" % hit)
