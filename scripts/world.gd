@@ -1,30 +1,66 @@
 class_name World
 extends Node3D
-## Builds everything you see around the bike from TrackData: sky, light, terrain,
-## trees, grass, blocks. set_quality() scales it for the phone.
+## Everything you see, built from TrackData. The open world is drawn as 128 m tiles in three
+## levels of detail that share one footprint, so a tile switches cleanly between them:
+## near (2 m cells, built around the rider within a per-frame time budget), mid (8 m, built
+## at load) and far (16 m, at load). Fine patches (the track, the FMX park) are cut out of
+## the tiles and drawn from their own grids. set_quality() scales it for the phone.
 
-const CHUNK := 40
+const TILE := 128.0
+const NEAR_DIST := 190.0
+const MID_DIST := 720.0
+const NEAR_KEEP := 330.0
+const BUILD_BUDGET_USEC := 2500
+const CHUNK := 40            # fine-patch chunk, in cells
+const LOD_DIST := 45.0       # fine-patch chunk swaps to its 2 m twin beyond this
+const FAR_TILE := 256.0      # far tiles are 2 x 2 mid tiles; they overlap the mid ones between FAR_FROM and MID_DIST
+const FAR_FROM := 640.0
 const GRASS_CELL := 32.0
-const TREE_CELL := 48.0
-const LOD_DIST := 70.0   # beyond this a track chunk swaps to its quarter-resolution twin
+
 var track: TrackData
 var sun: DirectionalLight3D
 var env: Environment
 var ground_mat: ShaderMaterial
 var grass_chunks: Array[MultiMeshInstance3D] = []
 var quality := "normaal"
+var near_tiles := {}         # Vector2i -> MeshInstance3D
+var mid_tiles := {}
+var queue: Array[Vector2i] = []
+var job: Dictionary = {}     # the near tile under construction
+var max_build_usec := 0
+var tiles_built := 0
+var tile_lo: int
+var tile_hi: int
+var focus := Vector3.ZERO
 
 func build(t: TrackData) -> void:
 	track = t
 	_light()
-	_terrain()
-	_far_hills()
+	ground_mat = _ground_material()
+	_patch(t.heights, t.mask, t.near, t.across, t.nx, t.nz, t.cell, t.origin)
+	for p in t.patches:
+		_patch(p.heights, p.mask, PackedInt32Array(), PackedFloat32Array(), p.nx, p.nz, p.cell, p.origin)
+	if t.has_world:
+		tile_lo = 0
+		tile_hi = int(ceil(t.world_size() / TILE)) - 1
+		for iz in range(tile_lo, tile_hi + 1):
+			for ix in range(tile_lo, tile_hi + 1):
+				var k := Vector2i(ix, iz)
+				var mid := _tile_sync(k, 4)
+				mid.visibility_range_end = MID_DIST
+				mid_tiles[k] = mid
+				if ix % 2 == 0 and iz % 2 == 0:
+					var far := _tile_sync(k, 8, 2)
+					far.visibility_range_begin = FAR_FROM
+	else:
+		_far_hills()
 	_scenery()
 	_grass()
 
 static func tex(name: String) -> Texture2D:
 	return load("res://textures/%s.png" % name)
 
+# ------------------------------------------------------------------ light and sky
 func _light() -> void:
 	env = Environment.new()
 	var sky := Sky.new()
@@ -48,11 +84,11 @@ func _light() -> void:
 	env.glow_hdr_threshold = 1.1
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.72, 0.78, 0.86)
+	env.fog_light_color = Color(0.74, 0.76, 0.80)
 	env.fog_light_energy = 1.0
-	env.fog_density = 0.0016
-	env.fog_aerial_perspective = 0.75
-	env.fog_sun_scatter = 0.25
+	env.fog_density = 0.00032
+	env.fog_aerial_perspective = 0.85
+	env.fog_sun_scatter = 0.2
 	env.fog_sky_affect = 0.0
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
@@ -78,10 +114,11 @@ func _light() -> void:
 func _ground_material() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://data/terrain.gdshader")
-	for k in ["dirt_a", "dirt_n", "grass_a", "grass_n", "noise"]:
+	for k in ["dirt_a", "dirt_n", "grass_a", "grass_n", "sand_a", "sand_n", "rock_a", "rock_n", "noise"]:
 		m.set_shader_parameter(k, tex(k))
 	return m
 
+# ------------------------------------------------------------------ meshes
 func _mesh_node(arr: Array, mat: Material) -> MeshInstance3D:
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
@@ -99,109 +136,253 @@ static func _grid_indices(w: int, h: int) -> PackedInt32Array:
 			idx.append_array([a, a + 1, a + w, a + 1, a + w + 1, a + w])
 	return idx
 
-func _terrain() -> void:
-	ground_mat = _ground_material()
-	var t := track
+## One fine patch: 20 m chunks at full resolution near, a 2 m twin beyond LOD_DIST.
+func _patch(hs: PackedFloat32Array, ms: PackedFloat32Array, nr: PackedInt32Array, ac: PackedFloat32Array, pnx: int, pnz: int, pcell: float, porigin: Vector2) -> void:
 	var cache := {}
 	var dirs := {}
-	for cj in range(0, t.nz - 1, CHUNK):
-		for ci in range(0, t.nx - 1, CHUNK):
-			var w := mini(CHUNK, t.nx - 1 - ci)
-			var h := mini(CHUNK, t.nz - 1 - cj)
-			# plain grass gets a quarter of the detail; edges stay on the grid
-			var step := 1
-			if w % 4 == 0 and h % 4 == 0:
-				step = 4
-				for j in range(maxi(cj - 2, 0), mini(cj + h + 3, t.nz)):
-					var row := t.mask.slice(j * t.nx + maxi(ci - 2, 0), j * t.nx + mini(ci + w + 3, t.nx))
+	for cj in range(0, pnz - 1, CHUNK):
+		for ci in range(0, pnx - 1, CHUNK):
+			var w := mini(CHUNK, pnx - 1 - ci)
+			var h := mini(CHUNK, pnz - 1 - cj)
+			var fine := w % 4 == 0 and h % 4 == 0
+			var detailed := false
+			if fine:
+				for j in range(maxi(cj - 2, 0), mini(cj + h + 3, pnz)):
+					var row := ms.slice(j * pnx + maxi(ci - 2, 0), j * pnx + mini(ci + w + 3, pnx))
 					if row.count(0.0) != row.size():
-						step = 1
+						detailed = true
 						break
-			for lod in ([1, 4] if step == 1 and w % 4 == 0 and h % 4 == 0 else [step]):
-				var mi := _chunk(ci, cj, w, h, lod, cache, dirs)
-				if lod == 1 and step == 1 and w % 4 == 0 and h % 4 == 0:
-					mi.visibility_range_end = LOD_DIST
-				elif lod == 4 and step == 1:
-					mi.visibility_range_begin = LOD_DIST
+			if fine and detailed:
+				var near := _patch_chunk(hs, ms, nr, ac, pnx, pnz, pcell, porigin, ci, cj, w, h, 1, cache, dirs)
+				near.visibility_range_end = LOD_DIST
+				var far := _patch_chunk(hs, ms, nr, ac, pnx, pnz, pcell, porigin, ci, cj, w, h, 4, cache, dirs)
+				far.visibility_range_begin = LOD_DIST
+			else:
+				_patch_chunk(hs, ms, nr, ac, pnx, pnz, pcell, porigin, ci, cj, w, h, 4 if fine else 1, cache, dirs)
 
-func _chunk(ci: int, cj: int, w: int, h: int, step: int, cache: Dictionary, dirs: Dictionary) -> MeshInstance3D:
+func _patch_chunk(hs: PackedFloat32Array, ms: PackedFloat32Array, nr: PackedInt32Array, ac: PackedFloat32Array, pnx: int, pnz: int, pcell: float, porigin: Vector2, ci: int, cj: int, w: int, h: int, step: int, cache: Dictionary, dirs: Dictionary) -> MeshInstance3D:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var uv2 := PackedVector2Array()
+	var has_dir := nr.size() > 0
+	for j in range(cj, cj + h + 1, step):
+		for i in range(ci, ci + w + 1, step):
+			var k := j * pnx + i
+			var y := hs[k]
+			var l := hs[k - 1] if i > 0 else y
+			var r := hs[k + 1] if i < pnx - 1 else y
+			var u := hs[k - pnx] if j > 0 else y
+			var d := hs[k + pnx] if j < pnz - 1 else y
+			verts.append(Vector3(porigin.x + i * pcell, y, porigin.y + j * pcell))
+			norms.append(Vector3(l - r, 2.0 * pcell, u - d).normalized())
+			var dir := Vector3.ZERO
+			var n := -1
+			if has_dir:
+				n = nr[k]
+				if n >= 0:
+					if not dirs.has(n): dirs[n] = track.dir_at(n)
+					dir = dirs[n]
+			cols.append(Color(ms[k], clampf(0.4 + (4.0 * y - l - r - u - d) * 2.2, 0.0, 1.0), dir.x * 0.5 + 0.5, dir.z * 0.5 + 0.5))
+			uv2.append(Vector2(ac[k], n * track.spacing) if n >= 0 else Vector2.ZERO)
+	var key := Vector2i(w / step + 1, h / step + 1)
+	if not cache.has(key): cache[key] = _grid_indices(key.x, key.y)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV2] = uv2
+	arr[Mesh.ARRAY_INDEX] = cache[key]
+	return _mesh_node(arr, ground_mat)
+
+func _touches_patch(x0: float, z0: float, x1: float, z1: float) -> bool:
 	var t := track
-	if true:
-		if true:
-			var verts := PackedVector3Array()
-			var norms := PackedVector3Array()
-			var cols := PackedColorArray()
-			var uv2 := PackedVector2Array()
-			for j in range(cj, cj + h + 1, step):
-				for i in range(ci, ci + w + 1, step):
-					var k := j * t.nx + i
-					var y := t.heights[k]
-					var l := t.heights[k - 1] if i > 0 else y
-					var r := t.heights[k + 1] if i < t.nx - 1 else y
-					var u := t.heights[k - t.nx] if j > 0 else y
-					var d := t.heights[k + t.nx] if j < t.nz - 1 else y
-					verts.append(Vector3(t.origin.x + i * t.cell, y, t.origin.y + j * t.cell))
-					norms.append(Vector3(l - r, 2.0 * t.cell, u - d).normalized())
-					var n := t.near[k]
-					var dir := Vector3(0, 0, 1)
-					if n >= 0:
-						if not dirs.has(n): dirs[n] = t.dir_at(n)
-						dir = dirs[n]
-					# curvature: lips catch light, hollows go dark
-					cols.append(Color(t.mask[k], clampf(0.4 + (4.0 * y - l - r - u - d) * 2.2, 0.0, 1.0), dir.x * 0.5 + 0.5, dir.z * 0.5 + 0.5))
-					uv2.append(Vector2(t.across[k], (n if n >= 0 else 0) * t.spacing))
-			var key := Vector2i(w / step + 1, h / step + 1)
-			if not cache.has(key): cache[key] = _grid_indices(key.x, key.y)
-			var arr := []
-			arr.resize(Mesh.ARRAY_MAX)
-			arr[Mesh.ARRAY_VERTEX] = verts
-			arr[Mesh.ARRAY_NORMAL] = norms
-			arr[Mesh.ARRAY_COLOR] = cols
-			arr[Mesh.ARRAY_TEX_UV2] = uv2
-			arr[Mesh.ARRAY_INDEX] = cache[key]
-			return _mesh_node(arr, ground_mat)
-	return null
+	var rects := [[t.origin, t.nx, t.nz, t.cell]]
+	for p in t.patches: rects.append([p.origin, p.nx, p.nz, p.cell])
+	for r in rects:
+		var o: Vector2 = r[0]
+		if x1 > o.x and z1 > o.y and x0 < o.x + (r[1] - 1) * r[3] and z0 < o.y + (r[2] - 1) * r[3]: return true
+	return false
+
+## Is this coarse quad fully under a fine patch? Then the patch draws it.
+func _cut(x0: float, z0: float, x1: float, z1: float) -> bool:
+	var t := track
+	if t.nx > 0 and x0 >= t.origin.x and z0 >= t.origin.y and x1 <= t.origin.x + (t.nx - 1) * t.cell and z1 <= t.origin.y + (t.nz - 1) * t.cell:
+		return true
+	for p in t.patches:
+		if x0 >= p.origin.x and z0 >= p.origin.y and x1 <= p.origin.x + (p.nx - 1) * p.cell and z1 <= p.origin.y + (p.nz - 1) * p.cell:
+			return true
+	return false
+
+func _job_start(k: Vector2i, step: int, span := 1) -> Dictionary:
+	var t := track
+	var cells := int(TILE / t.wcell)
+	var i0 := k.x * cells
+	var j0 := k.y * cells
+	var i1 := mini(i0 + cells * span, t.wnx - 1)
+	var j1 := mini(j0 + cells * span, t.wnz - 1)
+	return {"key": k, "step": step, "i0": i0, "j0": j0, "i1": i1, "j1": j1, "j": j0,
+		"verts": PackedVector3Array(), "norms": PackedVector3Array(), "cols": PackedColorArray(), "uv2": PackedVector2Array()}
+
+## Append rows of vertices until the budget is spent. Returns true when the grid is complete.
+func _job_rows(jb: Dictionary, budget_usec: int) -> bool:
+	var t := track
+	var t0 := Time.get_ticks_usec()
+	var s: int = jb.step
+	var w := t.wnx
+	var hs := t.wheights
+	while jb.j <= jb.j1:
+		var j: int = jb.j
+		var jm := maxi(j - s, 0) * w
+		var jp := mini(j + s, t.wnz - 1) * w
+		for i in range(jb.i0, jb.i1 + 1, s):
+			var k := j * w + i
+			var y := hs[k]
+			var l := hs[j * w + maxi(i - s, 0)]
+			var r := hs[j * w + mini(i + s, w - 1)]
+			var u := hs[jm + i]
+			var d := hs[jp + i]
+			jb.verts.append(Vector3(t.worigin.x + i * t.wcell, y, t.worigin.y + j * t.wcell))
+			jb.norms.append(Vector3(l - r, 2.0 * t.wcell * s, u - d).normalized())
+			jb.cols.append(Color(0.0, clampf(0.45 + (4.0 * y - l - r - u - d) * 0.4 / s, 0.0, 1.0), 0.5, 0.5))
+		jb.j += s
+		if Time.get_ticks_usec() - t0 > budget_usec and jb.j <= jb.j1:
+			return false
+	return true
+
+var _shape_cache := {}
+
+## Index buffer with skirt for a tile of cw x ch vertices; the same for every tile of that shape.
+func _shape(cw: int, ch: int) -> Dictionary:
+	var key := Vector2i(cw, ch)
+	if _shape_cache.has(key): return _shape_cache[key]
+	var idx := _grid_indices(cw, ch)
+	var ring := PackedInt32Array()
+	for i in cw: ring.append(i)
+	for j in range(1, ch): ring.append(j * cw + cw - 1)
+	for i in range(cw - 2, -1, -1): ring.append((ch - 1) * cw + i)
+	for j in range(ch - 2, 0, -1): ring.append(j * cw)
+	var base := cw * ch
+	var skirt := PackedInt32Array()
+	for q in ring.size():
+		var a := ring[q]
+		var b := ring[(q + 1) % ring.size()]
+		skirt.append_array([a, base + q, b, b, base + q, base + (q + 1) % ring.size()])
+	var d := {"idx": idx, "ring": ring, "skirt": skirt, "full": idx + skirt}
+	_shape_cache[key] = d
+	return d
+
+func _job_finish(jb: Dictionary) -> MeshInstance3D:
+	var t := track
+	var s: int = jb.step
+	var cw: int = (jb.i1 - jb.i0) / s + 1
+	var ch: int = (jb.j1 - jb.j0) / s + 1
+	var shape := _shape(cw, ch)
+	var x0: float = t.worigin.x + jb.i0 * t.wcell
+	var z0: float = t.worigin.y + jb.j0 * t.wcell
+	var x1: float = t.worigin.x + jb.i1 * t.wcell
+	var z1: float = t.worigin.y + jb.j1 * t.wcell
+	var idx: PackedInt32Array
+	if _touches_patch(x0, z0, x1, z1):
+		idx = PackedInt32Array()
+		for j in ch - 1:
+			for i in cw - 1:
+				var qx: float = x0 + i * s * t.wcell
+				var qz: float = z0 + j * s * t.wcell
+				if _cut(qx, qz, qx + s * t.wcell, qz + s * t.wcell): continue
+				var a := j * cw + i
+				idx.append_array([a, a + 1, a + cw, a + 1, a + cw + 1, a + cw])
+		idx += shape.skirt
+	else:
+		idx = shape.full
+	# skirt: the border dropped by a few metres hides cracks against the neighbouring level of detail
+	var verts: PackedVector3Array = jb.verts
+	var norms: PackedVector3Array = jb.norms
+	var cols: PackedColorArray = jb.cols
+	var drop := 2.0 * s + 1.0
+	var ring: PackedInt32Array = shape.ring
+	for q in ring.size():
+		var v: int = ring[q]
+		verts.append(verts[v] - Vector3(0, drop, 0))
+		norms.append(norms[v])
+		cols.append(cols[v])
+	var uv2 := PackedVector2Array()
+	uv2.resize(verts.size())
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV2] = uv2
+	arr[Mesh.ARRAY_INDEX] = idx
+	tiles_built += 1
+	return _mesh_node(arr, ground_mat)
+
+func _tile_sync(k: Vector2i, step: int, span := 1) -> MeshInstance3D:
+	var jb := _job_start(k, step, span)
+	_job_rows(jb, 1 << 30)
+	return _job_finish(jb)
+
+func tile_of(p: Vector3) -> Vector2i:
+	return Vector2i(floori((p.x - track.worigin.x) / TILE), floori((p.z - track.worigin.y) / TILE))
+
+func _tile_dist(k: Vector2i, p: Vector3) -> float:
+	var x0 := track.worigin.x + k.x * TILE
+	var z0 := track.worigin.y + k.y * TILE
+	var dx := maxf(maxf(x0 - p.x, p.x - x0 - TILE), 0.0)
+	var dz := maxf(maxf(z0 - p.z, p.z - z0 - TILE), 0.0)
+	return sqrt(dx * dx + dz * dz)
+
+## Call every frame with the rider's position: streams the near tiles in and out.
+func update(p: Vector3) -> void:
+	if not track.has_world: return
+	focus = p
+	var t0 := Time.get_ticks_usec()
+	if job.is_empty():
+		# drop tiles far behind, then find the nearest missing one
+		for k in near_tiles.keys():
+			if _tile_dist(k, p) > NEAR_KEEP:
+				near_tiles[k].queue_free()
+				near_tiles.erase(k)
+				mid_tiles[k].visibility_range_begin = 0.0
+		var c := tile_of(p)
+		var best := Vector2i(-99, -99)
+		var bd := INF
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				var k := Vector2i(c.x + dx, c.y + dz)
+				if k.x < tile_lo or k.y < tile_lo or k.x > tile_hi or k.y > tile_hi or near_tiles.has(k): continue
+				var d := _tile_dist(k, p)
+				if d < NEAR_DIST + 40.0 and d < bd:
+					bd = d
+					best = k
+		if best.x == -99: return
+		job = _job_start(best, 1)
+	if _job_rows(job, BUILD_BUDGET_USEC):
+		var mi := _job_finish(job)
+		mi.visibility_range_end = NEAR_DIST
+		near_tiles[job.key] = mi
+		mid_tiles[job.key].visibility_range_begin = NEAR_DIST
+		job = {}
+	max_build_usec = maxi(max_build_usec, Time.get_ticks_usec() - t0)
+
+## For tests and the loading step: build every near tile around p now.
+func stream_now(p: Vector3) -> void:
+	for i in 40:
+		update(p)
+		if job.is_empty() and near_tiles.has(tile_of(p)):
+			var missing := false
+			for dz in range(-1, 2):
+				for dx in range(-1, 2):
+					var k := tile_of(p) + Vector2i(dx, dz)
+					if k.x >= tile_lo and k.y >= tile_lo and k.x <= tile_hi and k.y <= tile_hi and _tile_dist(k, p) < NEAR_DIST and not near_tiles.has(k): missing = true
+			if not missing: return
 
 func _far_hills() -> void:
-	# rings that start on the terrain edge and roll out to the horizon
-	var t := track
-	var x0 := t.origin.x
-	var z0 := t.origin.y
-	var x1 := x0 + (t.nx - 1) * t.cell
-	var z1 := z0 + (t.nz - 1) * t.cell
-	var edge := PackedVector2Array()
-	for i in 60: edge.append(Vector2(lerpf(x0, x1, i / 60.0), z0))
-	for i in 42: edge.append(Vector2(x1, lerpf(z0, z1, i / 42.0)))
-	for i in 60: edge.append(Vector2(lerpf(x1, x0, i / 60.0), z1))
-	for i in 42: edge.append(Vector2(x0, lerpf(z1, z0, i / 42.0)))
-	var n := edge.size()
-	var outs := [0.0, 12.0, 30.0, 60.0, 110.0, 180.0, 280.0, 420.0]
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var mid := Vector2((x0 + x1) / 2, (z0 + z1) / 2)
-	for r in outs.size():
-		for i in n:
-			var p := edge[i]
-			var q := p + (p - mid).normalized() * float(outs[r])
-			var y := t.height(p.x, p.y)
-			var a := float(i) / n * TAU
-			y += outs[r] * 0.22 + (sin(a * 5.0) + sin(a * 11.0 + r) + 0.5 * sin(a * 23.0 + 2.0 * r)) * outs[r] * 0.05
-			if r == outs.size() - 1: y -= 30.0
-			st.set_color(Color(0, 0.4, 0.5, 1.0))
-			st.set_uv2(Vector2.ZERO)
-			st.add_vertex(Vector3(q.x, y, q.y))
-	for r in outs.size() - 1:
-		for i in n:
-			var a := r * n + i
-			var b := r * n + (i + 1) % n
-			for k in [a, a + n, b, b, a + n, b + n]: st.add_index(k)
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = ground_mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	pass
 
+# ------------------------------------------------------------------ scenery
 static func flat_mat(c: Color, rough := 0.9) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
@@ -216,7 +397,7 @@ static func foliage_mat(t: String, sway: float, up: float) -> ShaderMaterial:
 	m.set_shader_parameter("up_normal", up)
 	return m
 
-func _multi(mesh: Mesh, xf: Array, cols := [], far := 0.0) -> MultiMeshInstance3D:
+func _multi(mesh: Mesh, xf: Array, cols := [], far := 0.0, near := 0.0) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = not cols.is_empty()
@@ -229,13 +410,26 @@ func _multi(mesh: Mesh, xf: Array, cols := [], far := 0.0) -> MultiMeshInstance3
 	mi.multimesh = mm
 	if far > 0.0:
 		mi.visibility_range_end = far
-		mi.visibility_range_end_margin = far * 0.25
+		mi.visibility_range_end_margin = far * 0.2
 		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	if near > 0.0: mi.visibility_range_begin = near
 	add_child(mi)
 	return mi
 
+## Instances grouped per 128 m tile, so the frustum and the range can drop whole groups.
+func _multi_tiled(mesh: Mesh, xf: Array, cols: Array, far: float, near := 0.0, shadows := true, group := TILE) -> void:
+	var cells := {}
+	for i in xf.size():
+		var o: Vector3 = xf[i].origin
+		var ck := Vector2i(floori(o.x / group), floori(o.z / group))
+		cells.get_or_add(ck, [[], []])
+		cells[ck][0].append(xf[i])
+		if not cols.is_empty(): cells[ck][1].append(cols[i])
+	for ck in cells:
+		var mi := _multi(mesh, cells[ck][0], cells[ck][1], far, near)
+		if not shadows: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	# a,b = bottom (v=1) left/right, c,d = top (v=0) left/right
 	var n := (b - a).cross(c - a).normalized()
 	for q in [[a, Vector2(0, 1)], [b, Vector2(1, 1)], [d, Vector2(1, 0)], [a, Vector2(0, 1)], [d, Vector2(1, 0)], [c, Vector2(0, 0)]]:
 		st.set_normal(n)
@@ -246,7 +440,6 @@ func _tree_mesh() -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
 	var mesh := ArrayMesh.new()
-	# trunk
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var segs := 8
@@ -266,12 +459,10 @@ func _tree_mesh() -> ArrayMesh:
 	bark.albedo_texture = tex("bark_a")
 	bark.normal_enabled = true
 	bark.normal_texture = tex("bark_n")
-	bark.normal_scale = 1.0
 	bark.roughness = 0.95
 	bark.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	st.set_material(bark)
 	st.commit(mesh)
-	# branch tiers of drooping cards, lower tiers longer
 	st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var tiers := 15
@@ -289,11 +480,9 @@ func _tree_mesh() -> ArrayMesh:
 			var root := Vector3(0, y, 0) + out * 0.08
 			var tip := root + out * L - Vector3(0, L * droop, 0)
 			var midp := root + out * L * 0.55 - Vector3(0, L * droop * 0.35, 0)
-			# two segments so the card bends down; a little tilt so it is not seen edge-on
 			var lift := Vector3(0, 0.18 * L, 0)
 			_quad(st, root - side, root + side, midp - side + lift * 0.3, midp + side + lift * 0.3)
 			_quad(st, midp - side + lift * 0.3, midp + side + lift * 0.3, tip - side, tip + side)
-	# vertical cards through the core give the silhouette its mass
 	for c in 3:
 		var a := TAU * c / 3 + 0.4
 		var side := Vector3(-sin(a), 0, cos(a))
@@ -302,20 +491,100 @@ func _tree_mesh() -> ArrayMesh:
 	st.commit(mesh)
 	return mesh
 
+## Cheap stand-in for a pine beyond 250 m: two cones on a trunk.
+func _tree_far_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mesh := ArrayMesh.new()
+	for part in [[0.25, 0.0, 2.0, Color(0.3, 0.22, 0.14)], [2.3, 1.2, 4.0, Color(0.10, 0.2, 0.07)], [1.6, 4.0, 4.2, Color(0.12, 0.23, 0.08)]]:
+		var c := CylinderMesh.new()
+		c.top_radius = 0.0 if part[1] > 0.5 else part[0]
+		c.bottom_radius = part[0]
+		c.height = part[2]
+		c.radial_segments = 6
+		c.rings = 0
+		var a := c.get_mesh_arrays()
+		for k in a[Mesh.ARRAY_INDEX]:
+			st.set_color(part[3])
+			st.set_normal(a[Mesh.ARRAY_NORMAL][k])
+			st.add_vertex(a[Mesh.ARRAY_VERTEX][k] + Vector3(0, part[1] + part[2] / 2, 0))
+	var m := flat_mat(Color.WHITE, 0.95)
+	m.vertex_color_use_as_albedo = true
+	st.set_material(m)
+	st.commit(mesh)
+	return mesh
+
+func _rock_mesh(seed_: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 10
+	sm.rings = 6
+	var a := sm.get_mesh_arrays()
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var fn := FastNoiseLite.new()
+	fn.seed = seed_
+	fn.frequency = 0.9
+	for i in v.size():
+		var p := v[i]
+		var n := 1.0 + 0.35 * fn.get_noise_3dv(p * 1.7) + 0.15 * fn.get_noise_3dv(p * 4.0)
+		p *= n
+		p.y = maxf(p.y, -0.35) * 0.75
+		v[i] = p
+	a[Mesh.ARRAY_VERTEX] = v
+	var st := SurfaceTool.new()
+	st.create_from_arrays(a)
+	st.generate_normals()
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex("rock_a")
+	m.normal_enabled = true
+	m.normal_texture = tex("rock_n")
+	m.roughness = 0.9
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(0.6, 0.6, 0.6)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	st.set_material(m)
+	return st.commit()
+
+func _cactus_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var parts := []
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.22; trunk.bottom_radius = 0.3; trunk.height = 4.6; trunk.radial_segments = 10; trunk.rings = 0
+	parts.append([trunk, Transform3D(Basis(), Vector3(0, 2.3, 0))])
+	var cap := SphereMesh.new()
+	cap.radius = 0.22; cap.height = 0.44; cap.radial_segments = 10; cap.rings = 4
+	parts.append([cap, Transform3D(Basis(), Vector3(0, 4.6, 0))])
+	for s in [-1.0, 1.0]:
+		var arm := CylinderMesh.new()
+		arm.top_radius = 0.17; arm.bottom_radius = 0.17; arm.height = 0.9; arm.radial_segments = 8; arm.rings = 0
+		parts.append([arm, Transform3D(Basis(Vector3.BACK, PI / 2), Vector3(0.6 * s, 2.0 + 0.5 * s, 0))])
+		var up := CylinderMesh.new()
+		up.top_radius = 0.15; up.bottom_radius = 0.17; up.height = 1.8; up.radial_segments = 8; up.rings = 0
+		parts.append([up, Transform3D(Basis(), Vector3(1.05 * s, 2.9 + 0.5 * s, 0))])
+		var el := SphereMesh.new()
+		el.radius = 0.17; el.height = 0.34; el.radial_segments = 8; el.rings = 4
+		parts.append([el, Transform3D(Basis(), Vector3(1.05 * s, 2.0 + 0.5 * s, 0))])
+		parts.append([el, Transform3D(Basis(), Vector3(1.05 * s, 3.8 + 0.5 * s, 0))])
+	for p in parts:
+		st.append_from(p[0], 0, p[1])
+	var m := flat_mat(Color(0.30, 0.44, 0.22), 0.85)
+	st.set_material(m)
+	return st.commit()
+
 func _scenery() -> void:
 	var t := track
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
 	var tree_mesh := _tree_mesh()
-	var cells := {}
-	for xf in t.trees:
-		var ck := Vector2i(floori(xf.origin.x / TREE_CELL), floori(xf.origin.z / TREE_CELL))
-		cells.get_or_add(ck, []).append(xf)
-	for ck in cells:
-		var cols := []
-		for i in cells[ck].size():
-			cols.append(Color(1, 1, 1).lerp(Color(0.8, 0.95, 0.6), rng.randf()) * rng.randf_range(0.8, 1.05))
-		_multi(tree_mesh, cells[ck], cols)
+	var cols := []
+	for i in t.trees.size():
+		cols.append(Color(1, 1, 1).lerp(Color(0.8, 0.95, 0.6), rng.randf()) * rng.randf_range(0.8, 1.05))
+	_multi_tiled(tree_mesh, t.trees, cols, 260.0)
+	_multi_tiled(_tree_far_mesh(), t.trees, [], 1400.0, 260.0, false, 384.0)
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.4, 0.5, 1.5)
 	var m := flat_mat(Color.WHITE, 0.7)
@@ -323,6 +592,26 @@ func _scenery() -> void:
 	bm.material = m
 	_multi(bm, t.blocks.map(func(q): return q[0]), t.blocks.map(func(q): return q[1]))
 	_start_arch()
+	if not t.has_world: return
+	# small rocks vanish at 170 m, boulders carry to 450 m
+	var rocks := [[], [], [], []]
+	for r in t.rocks:
+		if r[0].basis.get_scale().x > 1.1: rocks[3].append(r[0])
+		else: rocks[int(r[1]) % 3].append(r[0])
+	for i in 3:
+		_multi_tiled(_rock_mesh(i + 1), rocks[i], [], 170.0, 0.0, true, 256.0)
+	_multi_tiled(_rock_mesh(4), rocks[3], [], 450.0, 0.0, true, 384.0)
+	_multi_tiled(_cactus_mesh(), t.cacti, [], 320.0, 0.0, true, 384.0)
+	var bush := SurfaceTool.new()
+	bush.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 2:
+		var a := PI * 0.5 * k + 0.3
+		var s := Vector3(cos(a), 0, sin(a)) * 0.7
+		_quad(bush, -s, s, -s + Vector3(0, 0.8, 0), s + Vector3(0, 0.8, 0))
+	bush.set_material(foliage_mat("grass_card", 0.05, 0.8))
+	var bcols := []
+	for i in t.bushes.size(): bcols.append(Color(0.55, 0.5, 0.3).lerp(Color(0.45, 0.55, 0.32), rng.randf()))
+	_multi_tiled(bush.commit(), t.bushes, bcols, 190.0, 0.0, false)
 
 func _grass() -> void:
 	var t := track
@@ -336,7 +625,6 @@ func _grass() -> void:
 		_quad(st, -s, s, -s + Vector3(0, 0.55, 0), s + Vector3(0, 0.55, 0))
 	st.set_material(foliage_mat("grass_card", 0.07, 0.9))
 	var mesh := st.commit()
-	# clumps in a band either side of the track, thinning out, never on dirt or in a tree
 	var cells := {}
 	var taken := {}
 	var n := t.count()
@@ -348,7 +636,7 @@ func _grass() -> void:
 			var side := (6.0 + 34.0 * pow(rng.randf(), 1.7)) * (1.0 if k % 2 else -1.0)
 			if absf(side) > 22.0 and rng.randf() < (absf(side) - 22.0) / 18.0: continue
 			var p := c + r * side + d * rng.randf_range(-1.0, 1.0)
-			if not t.inside(p, 8.0) or t.on_track(p.x, p.z) > 0.2: continue
+			if t.patch_at(p.x, p.z) != 0 or t.on_track(p.x, p.z) > 0.2: continue
 			var key := Vector2i(floori(p.x / 0.9), floori(p.z / 0.9))
 			if taken.has(key): continue
 			var blocked := false
@@ -378,7 +666,6 @@ func set_quality(q: String) -> void:
 	var vp := get_viewport()
 	match q:
 		"laag":
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 0.62
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			sun.directional_shadow_max_distance = 40.0
@@ -387,7 +674,6 @@ func set_quality(q: String) -> void:
 			ground_mat.set_shader_parameter("detail", 0.0)
 			_grass_density(0.0)
 		"hoog":
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 1.0
 			vp.msaa_3d = Viewport.MSAA_2X
 			sun.directional_shadow_max_distance = 90.0
@@ -396,7 +682,6 @@ func set_quality(q: String) -> void:
 			ground_mat.set_shader_parameter("detail", 1.0)
 			_grass_density(1.0)
 		_:
-			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 0.8
 			vp.msaa_3d = Viewport.MSAA_2X
 			sun.directional_shadow_max_distance = 70.0
@@ -404,6 +689,7 @@ func set_quality(q: String) -> void:
 			env.glow_enabled = true
 			ground_mat.set_shader_parameter("detail", 1.0)
 			_grass_density(0.55)
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	RenderingServer.directional_shadow_atlas_set_size(1024 if q == "laag" else 2048, true)
 
 func _grass_density(f: float) -> void:

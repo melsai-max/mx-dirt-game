@@ -36,7 +36,7 @@ func _ready() -> void:
 	visual = BikeVisual.new()
 	add_child(visual)
 	cam = Camera3D.new()
-	cam.far = 700
+	cam.far = 3000
 	cam.near = 0.1
 	add_child(cam)
 	hud = Hud.new()
@@ -47,9 +47,11 @@ func _ready() -> void:
 	hud.resume.connect(func(): set_paused(false))
 	hud.restart.connect(func(): _new_ride(); set_paused(false))
 	hud.setting.connect(_on_setting)
+	hud.goto.connect(_goto)
 	cfg.load(SAVE)
 	best = cfg.get_value("track1", "best", 0.0)
 	_new_ride()
+	world.stream_now(bike.pos)
 	var defaults := {"quality": "normaal", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
 	for k in defaults:
 		var v: Variant = cfg.get_value("settings", k, defaults[k])
@@ -91,6 +93,17 @@ func _on_landed(air: float, q: float, flips: int) -> void:
 		hud.say("Backflip!" if flips == 1 else "%d flips!" % flips, 1.8, Color(1, 0.85, 0.3))
 	elif air > 0.9:
 		hud.say("%.1f s in de lucht%s" % [air, ", perfect geland" if q > 0.75 else ""], 1.4)
+
+## Freeride spots. Headings: forward = (-sin yaw, 0, -cos yaw).
+func _goto(where: String) -> void:
+	match where:
+		"baan": _new_ride()
+		"fmx": bike.place_free(Vector3(-172, 0, 480), 0.0)
+		"duinen": bike.place_free(Vector3(-470, 0, 300), PI / 2)
+		"canyon": bike.place_free(Vector3(TrackData.wash_x(-130.0), 0, -130), PI)
+		"berg": bike.place_free(Vector3(-120, 0, -460), atan2(-270.0, 140.0))
+	_snap()
+	set_paused(false)
 
 func _on_setting(k: String, v: Variant) -> void:
 	_apply(k, v)
@@ -166,6 +179,7 @@ func _process(dt: float) -> void:
 		visual.pose(bike, p, yaw, lerp_angle(prev[2], bike.pitch, f))
 		_camera(p, dt)
 		_engine_note(dt)
+		world.update(bike.pos)
 	visual.dust.speed_scale = 0.0 if paused else 1.0
 	hud.refresh(bike, best, dt)
 	_hints()
@@ -180,6 +194,8 @@ func _camera(p: Vector3, dt: float) -> void:
 	var back := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
 	var at := Vector3(p.x, cam_y, p.z) + back * (4.1 + v * 0.045) + Vector3(0, 1.55, 0)
 	at.y = maxf(at.y, track.height(at.x, at.z) + 0.7)
+	# on a steep climb keep the camera above the slope behind the bike
+	at.y = maxf(at.y, track.height(at.x + back.x * 2.0, at.z + back.z * 2.0) + 0.9)
 	shake = maxf(shake - dt, 0.0)
 	at += Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * shake * 0.6
 	cam.position = at

@@ -184,6 +184,31 @@ col = soil_col * (1 - cov[..., None]) + bcol * (0.55 + 0.6 * h)[..., None] * cov
 save("grass_a.png", col)
 save("grass_n.png", normal_map(h, 3.0))
 
+# ---------------------------------------------------------------- sand (tile ~2.9 m): grain plus wind ripples
+x, y = grid(S)
+rip_dir = np.array([0.8, 0.6])
+ph = (x * rip_dir[0] + y * rip_dir[1]) * 2 * np.pi / 48 + 3.0 * fbm(S, 5, octaves=3)
+rip = (0.5 + 0.5 * np.sin(ph)) ** 1.6
+grain = vnoise(S, 256)
+h = rip * 0.6 + fbm(S, 8, octaves=5) * 0.5 + grain * 0.25
+col = np.array([0.80, 0.66, 0.46]) * (0.78 + 0.3 * fbm(S, 6, octaves=4))[..., None]
+col *= (0.9 + 0.2 * grain + 0.1 * rip)[..., None]
+col += (vnoise(S, 16) - 0.5)[..., None] * np.array([0.06, 0.02, -0.03])
+save("sand_a.png", col)
+save("sand_n.png", normal_map(h, 4.0))
+
+# ---------------------------------------------------------------- rock (tile ~5 m): strata, cracks, grain
+strata = 0.5 + 0.5 * np.sin(y * 2 * np.pi / 90 + 6.0 * fbm(S, 4, octaves=3))
+f1, f2, rid = worley(S, 9)
+crack = np.clip(1 - (f2 - f1) / 0.07, 0, 1)
+h = fbm(S, 5, octaves=6) * 0.9 + strata * 0.35 - crack * 0.5 + (rid - 0.5) * 0.3
+col = np.array([0.46, 0.41, 0.36]) * (0.55 + 0.7 * h)[..., None]
+col = col * (1 - 0.35 * np.clip(strata - 0.5, 0, 1))[..., None]
+col += (vnoise(S, 7) - 0.5)[..., None] * np.array([0.10, 0.05, 0.0])
+col *= (1 - crack * 0.45)[..., None]
+save("rock_a.png", col)
+save("rock_n.png", normal_map(h, 9.0))
+
 # ---------------------------------------------------------------- bark (512)
 B = 512
 ridges = fbm(B, 28, 4, octaves=4)

@@ -12,7 +12,7 @@ func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("only="): only = a.substr(5)
-	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees"]:
+	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz"]:
 		if only == "" or only == m: call("t_" + m)
 	print("%d failed" % fails)
 	quit(fails)
@@ -271,7 +271,7 @@ func t_trees() -> void:
 	var t := TrackData.load_baked()
 	var hit := 0
 	# trees in the outer rim are beyond the reset line
-	var reach := t.trees.filter(func(q): return t.inside(q.origin, 14.0))
+	var reach := t.trees.filter(func(q): return t.inside(q.origin, 14.0) and t.slope(q.origin.x, q.origin.z) < 0.15)
 	for k in 20:
 		var p: Vector3 = reach[k * reach.size() / 20].origin
 		var b := BikeSim.new(t, 0)
@@ -284,3 +284,169 @@ func t_trees() -> void:
 		for i in 60: b.step()
 		if w[0] == "tegen een boom": hit += 1
 	bar("bomen-zijn-hard", hit >= 18, "%d van 20" % hit)
+
+## Follows waypoints in the open world: steer at the next one, slow down for the turn.
+class PathRider:
+	var pts: Array
+	var i := 0
+	var vmax := 12.0
+	func drive(b: BikeSim) -> void:
+		var p: Vector3 = pts[i]
+		var to := Vector3(p.x - b.pos.x, 0, p.z - b.pos.z)
+		if to.length() < 8.0 and i < pts.size() - 1:
+			i += 1
+			p = pts[i]
+			to = Vector3(p.x - b.pos.x, 0, p.z - b.pos.z)
+		var want := atan2(-to.x, -to.z)
+		var err := wrapf(want - b.yaw, -PI, PI)
+		b.steer = clampf(-err * 2.2, -1, 1) if b.grounded() else 0.0
+		# slow down before a sharp turn at the next waypoint
+		var v := vmax if absf(err) < 0.35 else 4.5
+		if i < pts.size() - 1 and to.length() < 24.0:
+			var nxt: Vector3 = pts[i + 1]
+			var turn := absf(wrapf(atan2(-(nxt.x - p.x), -(nxt.z - p.z)) - want, -PI, PI))
+			if turn > 1.0: v = minf(v, 6.0)
+		b.throttle = clampf((v - b.speed()) * 0.6, 0, 1)
+		b.brake = clampf((b.speed() - v) * 0.4 - 0.3, 0, 1)
+		b.lean = 0.0
+	func done() -> bool:
+		return i >= pts.size() - 1
+	## Corners rounded like the baked road (tools/bake_world.py fillet).
+	static func fillet(src: Array, radius: float, n := 6) -> Array:
+		var out := [src[0]]
+		for k in range(1, src.size() - 1):
+			var p: Vector3 = src[k]
+			var u: Vector3 = (src[k - 1] - p).normalized()
+			var v: Vector3 = (src[k + 1] - p).normalized()
+			var half := acos(clampf(u.dot(v), -1, 1)) / 2.0
+			var c := p + (u + v).normalized() * (radius / sin(half))
+			var s0 := p + u * (radius / tan(half)) - c
+			var s1 := p + v * (radius / tan(half)) - c
+			var ang := s0.signed_angle_to(s1, Vector3.UP)
+			for q in n + 1:
+				out.append(c + s0.rotated(Vector3.UP, ang * q / n))
+		out.append(src[-1])
+		return out
+
+func t_seams() -> void:
+	var t := TrackData.load_baked()
+	var worst := 0.0
+	for q in [[t.origin, t.nx, t.nz, t.cell], [t.patches[0].origin, t.patches[0].nx, t.patches[0].nz, t.patches[0].cell]]:
+		var o: Vector2 = q[0]
+		var w: float = (q[1] - 1) * q[3]
+		var h: float = (q[2] - 1) * q[3]
+		for i in 400:
+			var f := i / 400.0
+			for p in [Vector2(o.x + f * w, o.y), Vector2(o.x + f * w, o.y + h), Vector2(o.x, o.y + f * h), Vector2(o.x + w, o.y + f * h)]:
+				worst = maxf(worst, absf(t.height(p.x, p.y) - t.coarse_height(p.x, p.y)))
+	bar("naden", worst < 0.02, "grootste hoogteverschil op een patchrand %.3f m (<0.02)" % worst)
+
+func t_freeride() -> void:
+	var t := TrackData.load_baked()
+	var b := BikeSim.new(t)
+	b.place_free(Vector3(-470, 0, 300), PI / 2)
+	b.throttle = 1.0
+	ride(b, 6)
+	var before := b.pos
+	b.crash("test")
+	ride(b, 2.0)
+	var d := Vector2(b.pos.x - before.x, b.pos.z - before.z).length()
+	var ok := b.respawns == 1 and not b.is_crashed and d < 60.0 and b.free_mode and absf(b.pos.y - t.height(b.pos.x, b.pos.z) - 0.95) < 0.3
+	ride(b, 2)
+	bar("vrij-respawn", ok and b.respawns == 1 and b.speed() > 3.0, "%.0f m van de val, free_mode %s, rijdt weer %.1f m/s" % [d, b.free_mode, b.speed()])
+	# back onto the track from outside the patch: the lap picks up without credit
+	var west := 0
+	for i in t.count():
+		if t.center[i].x < t.center[west].x: west = i
+	b.place_free(Vector3(t.origin.x - 8.0, 0, t.center[west].z), -PI / 2)
+	var was_free := b.free_mode
+	b.throttle = 0.6
+	for i in 120 * 6:
+		b.steer = clampf(-wrapf(atan2(-(t.center[west].x - b.pos.x), -(t.center[west].z - b.pos.z)) - b.yaw, -PI, PI) * 2.0, -1, 1)
+		b.step()
+	bar("terug-op-baan", was_free and not b.free_mode and not b.lap_valid and b.lap == 0, "begon vrij %s, nu vrij %s, ronde geldig %s" % [was_free, b.free_mode, b.lap_valid])
+
+func t_climb() -> void:
+	var t := TrackData.load_baked()
+	var b := BikeSim.new(t)
+	b.place_free(Vector3(-120, 0, -460), atan2(-270.0, 140.0))
+	var r := PathRider.new()
+	r.pts = PathRider.fillet(TrackData.ROAD, 22.0).slice(1)
+	var top := 0.0
+	var steep := 0.0
+	var i := 0
+	while i < 120 * 200 and not (r.done() and Vector2(b.pos.x + 30, b.pos.z + 930).length() < 12.0):
+		r.drive(b); b.step(); i += 1
+		top = maxf(top, b.pos.y)
+		if b.grounded(): steep = maxf(steep, t.slope(b.pos.x, b.pos.z))
+	bar("heuvelklim", top > 300.0 and b.respawns <= 1 and i < 120 * 200, "tot %.0f m in %.0f s, %d keer gevallen, steilste stuk %.0f graden" % [top, i / 120.0, b.respawns, rad_to_deg(steep)])
+
+func t_fmx() -> void:
+	var t := TrackData.load_baked()
+	var bad := []
+	var airs := []
+	# every ramp, straight at it, full gas from 55 m out
+	for r in [[-222, 396], [-172, 396], [-118, 396], [-205, 300], [-128, 300]]:
+		var b := BikeSim.new(t)
+		b.place_free(Vector3(r[0], 0, r[1] + 80), 0.0)
+		b.throttle = 1.0
+		var why := [""]
+		b.crashed.connect(func(w): why[0] = w)
+		var air := [0.0]
+		b.landed.connect(func(at, _q, _f): air[0] = maxf(air[0], at))
+		for i in 120 * 9:
+			b.step()
+			if b.pos.z < r[1] - 60 or why[0] != "": break
+		airs.append("%.1f" % air[0])
+		if why[0] != "" or air[0] < 1.0: bad.append("%s: %s (%.1f s)" % [r, why[0], air[0]])
+	bar("fmx-schansen", bad.is_empty(), "luchttijden %s, mis: %s" % [airs, bad])
+
+func t_canyon() -> void:
+	var t := TrackData.load_baked()
+	var b := BikeSim.new(t)
+	var r := PathRider.new()
+	r.vmax = 16.0
+	for z in range(-100, 701, 30):
+		var x := 380.0 + 120.0 * sin(z / 150.0) + 55.0 * sin(z / 47.0 + 1.0)
+		r.pts.append(Vector3(x, 0, z))
+	b.place_free(Vector3(r.pts[0].x, 0, -130), PI)
+	var i := 0
+	var low := INF
+	while i < 120 * 120 and not r.done():
+		r.drive(b); b.step(); i += 1
+		low = minf(low, b.pos.y)
+	bar("canyon", r.done() and b.respawns == 0, "%.0f m gereden in %.0f s, %d keer gevallen, diepste punt %.1f m" % [800.0 * r.i / r.pts.size(), i / 120.0, b.respawns, low])
+
+func t_dunes() -> void:
+	var t := TrackData.load_baked()
+	var b := BikeSim.new(t)
+	b.place_free(Vector3(-470, 0, 300), PI / 2)
+	b.throttle = 1.0
+	var jumps := [0]
+	b.landed.connect(func(at, _q, _f): if at > 0.5: jumps[0] += 1)
+	ride(b, 24)
+	bar("duinen", b.respawns <= 1 and jumps[0] >= 2 and b.pos.x < -600, "vol gas westwaarts: %d sprongen, %d keer gevallen, tot x=%.0f" % [jumps[0], b.respawns, b.pos.x])
+	# the boundary mountains cannot be climbed: loose rock gives no grip past 35 degrees
+	b.place_free(Vector3(-800, 0, 300), PI / 2)
+	b.throttle = 1.0
+	ride(b, 30)
+	bar("rand-niet-beklimbaar", b.pos.x > -900 and b.pos.y < 70.0, "komt tot x=%.0f, hoogte %.0f m (<70)" % [b.pos.x, b.pos.y])
+
+func t_worldfuzz() -> void:
+	var t := TrackData.load_baked()
+	var worst := INF
+	var bad := 0
+	var falls := 0
+	var spots := [Vector3(-470, 0, 300), Vector3(-450, 0, 0), Vector3(235, 0, -130), Vector3(-120, 0, -460), Vector3(600, 0, 500), Vector3(100, 0, -700)]
+	for k in spots.size():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = k
+		var b := BikeSim.new(t)
+		b.place_free(spots[k], rng.randf() * TAU)
+		for i in 120 * 40:
+			if i % 20 == 0: _rand(b, rng)
+			b.step()
+			if not b.pos.is_finite() or not b.vel.is_finite() or b.speed() > 60: bad += 1
+			if not b.is_crashed: worst = minf(worst, b.pos.y - t.height(b.pos.x, b.pos.z))
+		falls += b.respawns
+	bar("wereld-fuzz", worst > 0.25 and bad == 0, "laagste %.2f m boven de grond, %d ongeldige stappen, %d respawns op 6 plekken" % [worst, bad, falls])

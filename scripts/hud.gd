@@ -4,6 +4,7 @@ extends CanvasLayer
 signal resume
 signal restart
 signal setting(key: String, value: Variant)
+signal goto(where: String)
 
 var controls: TouchControls
 var speed_l: Label
@@ -85,6 +86,19 @@ func _menu() -> void:
 	t.text = "Pauze"
 	t.add_theme_font_size_override("font_size", 38)
 	v.add_child(t)
+	var g := HBoxContainer.new()
+	g.add_theme_constant_override("separation", 10)
+	v.add_child(g)
+	var gl := Label.new()
+	gl.text = "Ga naar"
+	gl.custom_minimum_size.x = 270
+	gl.add_theme_font_size_override("font_size", 24)
+	g.add_child(gl)
+	for o in [["Baan", "baan"], ["FMX-park", "fmx"], ["Duinen", "duinen"], ["Canyon", "canyon"], ["Berg", "berg"]]:
+		var b := _button(o[0])
+		b.custom_minimum_size.x = 120
+		b.pressed.connect(func(): goto.emit(o[1]))
+		g.add_child(b)
 	_row(v, "quality", "Beeld", [["Laag", "laag"], ["Normaal", "normaal"], ["Hoog", "hoog"]])
 	_row(v, "assist", "Hulp bij springen", [["Uit", 0.0], ["Normaal", 0.6], ["Veel", 1.0]])
 	_row(v, "sens", "Stuurgevoeligheid", [["Laag", 0.75], ["Normaal", 1.0], ["Hoog", 1.35]])
@@ -141,8 +155,11 @@ static func clock(t: float) -> String:
 
 func refresh(b: BikeSim, best: float, dt: float) -> void:
 	speed_l.text = "%d km/u" % roundi(b.speed() * 3.6)
-	lap_l.text = "Ronde %d   %s\nLaatste   %s\nBeste   %s" % [b.lap + 1, clock(b.lap_time) + ("" if b.lap_valid else "  (telt niet)"),
-		clock(b.last_lap) if b.last_lap > 0 else "–", clock(best) if best > 0 else "–"]
+	if b.free_mode:
+		lap_l.text = "Freeride   hoogte %d m" % roundi(b.pos.y)
+	else:
+		lap_l.text = "Ronde %d   %s\nLaatste   %s\nBeste   %s" % [b.lap + 1, clock(b.lap_time) + ("" if b.lap_valid else "  (telt niet)"),
+			clock(b.last_lap) if b.last_lap > 0 else "–", clock(best) if best > 0 else "–"]
 	msg_t -= dt
 	msg_l.visible = msg_t > 0
 	msg_l.self_modulate.a = clampf(msg_t * 3.0, 0, 1)

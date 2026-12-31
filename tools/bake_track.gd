@@ -3,10 +3,11 @@ extends SceneTree
 ## Track = polygon with rounded corners + obstacles placed at a distance along a leg.
 
 const CELL := 0.5
-const X0 := -150.0
-const X1 := 150.0
-const Z0 := -100.0
-const Z1 := 108.0
+# aligned to the 16 m tiling of the world, so the coarse tiles under it can be cut out cleanly
+const X0 := -152.0
+const X1 := 152.0
+const Z0 := -104.0
+const Z1 := 120.0
 const HALF_W := 5.0
 const BLEND := 6.0
 const SP := 0.5
@@ -21,10 +22,11 @@ const FEATURES := [
 	[6, 34, "double", 3.0, 11.0, 13.0], [6, 96, "whoops", 0.35, 5.0, 6], [6, 148, "table", 2.6, 9.0, 11.0],
 	[8, 22, "roll", 0.7, 11.0, 2]]
 
+static var world: TrackData
+
+## The track sits on the open world: its base is the coarse world grid, so the patch edge is seamless.
 static func base_h(x: float, z: float) -> float:
-	var h := 2.2 * sin(x * 0.021 + 0.6) * cos(z * 0.027) + 1.1 * sin(x * 0.043 - z * 0.031)
-	var out := maxf(maxf(absf(x) - 128.0, absf(z) - 80.0), 0.0)
-	return h + out * out * 0.006 * (1.0 + 0.4 * sin(x * 0.05) * cos(z * 0.06)) if out < 80.0 else h + 38.4 + (out - 80.0) * 0.3
+	return world.coarse_height(x, z)
 
 static func profile(f: Array, d: float) -> float:
 	var h: float = f[3]
@@ -48,6 +50,7 @@ static func profile(f: Array, d: float) -> float:
 	return 0.0
 
 func _init() -> void:
+	world = TrackData.load_world_only()
 	var n := POLY.size()
 	var raw: PackedVector2Array = []
 	var starts := {}

@@ -73,6 +73,9 @@ var lap_time := 0.0
 var last_lap := 0.0
 var lap_valid := true
 var off_steps := 0
+var safe: Array = []        # recent upright spots on the ground: [pos, yaw]
+var safe_t := 0.0
+var free_mode := false      # true when riding away from the track: no laps, respawn in place
 var time := 0.0
 
 func _init(t: TrackData, start_idx := 0) -> void:
@@ -109,8 +112,40 @@ func speed() -> float:
 func grounded() -> bool:
 	return contact[0] or contact[1]
 
+## Upright at p, facing yaw, standing still.
+func place_free(p: Vector3, y: float) -> void:
+	yaw = y
+	var d := Vector3(-sin(y), 0, -cos(y))
+	var a := p + d * FRONT
+	var b := p + d * REAR
+	pitch = atan2(track.height(a.x, a.z) - track.height(b.x, b.z), FRONT - REAR)
+	pos = Vector3(p.x, track.height(p.x, p.z) + 0.95, p.z)
+	vel = Vector3.ZERO
+	yaw_rate = 0; pitch_rate = 0; roll = 0; whip = 0; steer_s = 0; lean_s = 0
+	charge = 0; release_t = 0; air_time = 0; is_crashed = false; slip = 0; wheelspin = 0
+	comp = [0.0, 0.0]
+	contact = [false, false]
+	safe.clear()
+	if track.has_world:
+		idx = track.nearest(pos)
+		free_mode = track.patch_at(pos.x, pos.z) != 0
+
+func _record_safe() -> void:
+	safe_t += DT
+	if safe_t < 0.5: return
+	safe_t = 0.0
+	if not grounded() or is_crashed or absf(pitch) > 0.4 or absf(roll) > 0.6: return
+	if track.slope(pos.x, pos.z) > 0.5: return
+	safe.append([pos, yaw])
+	if safe.size() > 6: safe.pop_front()
+
 func respawn() -> void:
 	respawns += 1
+	if free_mode or (track.has_world and track.patch_at(pos.x, pos.z) != 0):
+		# a spot from about two seconds ago, so you do not come back on the edge you fell off
+		var s: Array = safe[maxi(safe.size() - 4, 0)] if not safe.is_empty() else [pos, yaw]
+		place_free(s[0], s[1])
+		return
 	var back := idx
 	# restart before an obstacle, never on top of one
 	for f in track.features:
@@ -181,8 +216,8 @@ func step() -> void:
 	wheelspin = move_toward(wheelspin, 0.0, DT * 3.0)
 	if g_now:
 		n_avg = n_avg.normalized()
-		var surf := track.on_track(pos.x, pos.z)
-		var grip := GRIP * lerpf(0.72, 1.0, surf)
+		var sf := track.surface(pos.x, pos.z)
+		var grip := GRIP * sf.x
 		var ld := clampf(load_n / (MASS * G), 0.0, 2.0)
 		var t := (fw - n_avg * fw.dot(n_avg)).normalized()
 		var v := vel.dot(t)
@@ -199,7 +234,7 @@ func step() -> void:
 			var b := minf(BRAKE_ACC * brake * grip * minf(ld, 1.2), absf(v) / DT)
 			acc -= t * b * signf(v)
 			if contact[0]: torque -= b * MASS * 0.18 * signf(v)
-		acc -= t * (v * lerpf(0.42, 0.03, surf) + 0.0018 * v * absf(v))
+		acc -= t * (v * sf.y + 0.0018 * v * absf(v))
 		# steering: tight at walking pace, grip limited at speed; banking adds to it
 		var bankg := absf(n_avg.dot(rt)) * G
 		var lat_max := G * grip * maxf(ld, 0.35) + bankg
@@ -254,6 +289,7 @@ func step() -> void:
 	_unstick()
 	_obstacles()
 	if is_crashed: return
+	_record_safe()
 	var vf := vel.dot(forward())
 	spin[0] += vf / R * DT
 	spin[1] += (vf + wheelspin * 14.0) / R * DT
@@ -365,6 +401,18 @@ func _progress() -> void:
 	if not track.inside(pos):
 		respawn()
 		return
+	if track.has_world:
+		var on_patch := track.patch_at(pos.x, pos.z) == 0
+		if free_mode and on_patch and track.dist2_to(track.nearest(pos), pos) < 10.0 * 10.0:
+			# back on the track: pick the lap up from here, no credit for the detour
+			free_mode = false
+			idx = track.nearest(pos)
+			lap_valid = false
+			progress = lap * track.count() * track.spacing
+		elif not free_mode and not on_patch:
+			free_mode = true
+			lap_valid = false
+		if free_mode: return
 	var n := track.count()
 	# Follow the leg we are on, even when running wide. Only when really away from it does
 	# progress wait, and then the rider must be back ON the track before it moves again.

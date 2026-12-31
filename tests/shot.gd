@@ -2,15 +2,25 @@ extends SceneTree
 ## xvfb-run godot --script tests/shot.gd -- <outdir> <sec,sec,...>   (autopilot, touches faked)
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
+	# -- <outdir> <sec,...> [side|menu|goto:<where>]
 	var m: Node = load("res://main.tscn").instantiate()
 	root.add_child(m)
 	await process_frame
 	m.world.set_quality("hoog")
 	m.auto = Autopilot.new()
 	m.auto.use_preload = true
+	if a.size() > 2 and a[2].begins_with("goto:"):
+		m._goto(a[2].substr(5))
+		m.auto = null
+		m.world.stream_now(m.bike.pos)
+		m.hud.controls.active = true
 	for s in a[1].split(","):
 		# ride ahead without drawing, then draw the last half second so camera and dust settle
-		while m.bike.time < float(s) - 0.6: m.auto.drive(m.bike); m.bike.step()
+		while m.bike.time < float(s) - 0.6:
+			if m.auto: m.auto.drive(m.bike)
+			else: m.bike.throttle = 1.0
+			m.bike.step()
+		m.world.stream_now(m.bike.pos)
 		m._snap()
 		while m.bike.time < float(s): await process_frame
 		await process_frame
