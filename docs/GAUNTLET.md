@@ -70,9 +70,14 @@ dubbeltik en tegelopruiming).
 |---|---|
 | 750: 0–100 in 1,7–4,5 s, top 143–157 km/u, geen looping, remweg < 110 m | groen: 2,2 s, 153 km/u (6000 N, versie 0.5.1) |
 | 750 rijdt 2 ronden op de baan zonder vallen (testrijder) | groen, 53,8 s per ronde |
-| Megaschans met de 750: > 2,3 s lucht, top > 25 m, landt | groen: 2,5 s, 30 m |
-| Megaschans met kortere aanloop (83 km/u) landt | groen |
+| Megaschans met de 750: > 2,3 s lucht, top > 25 m, landt | groen: 4,1 s, 33 m (0.5.1) |
+| Megaschans met kortere aanloop (80 km/u) en met de 250 landt | groen, 250: 2,2 s |
+| Luchthulp richt de neus op de helling waar de vlucht eindigt (vooruitkijkend) | ingebouwd 0.5.1; alle 48 baansprongen groen |
 | Vering begrensd op 6 g; alle bestaande veer- en landingseisen | groen |
+
+Geleerd (0.5.1): een landing die de stijgende vlucht volgt is een oprit; alleen de dalende tak telt, met een
+vlak dek ervoor voor korte vluchten. De vertreksnelheid verschuift bij elke vormwijziging van de schans,
+dus de landing is aan de gemeten baan gekoppeld en sluit langzaam, zodat ±10 m niets uitmaakt.
 
 Geleerd: de motor verlaat een steile schans onder ~46°, wat de hoek ook is, omdat hij de kromming niet
 volgt. Eén landing past bij één snelheid; daarom is de megaschans op de 750 met vaste aanloop gebouwd,
