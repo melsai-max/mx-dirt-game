@@ -68,7 +68,7 @@ dubbeltik en tegelopruiming).
 ## 750 en megaschans (versie 0.5)
 | Eis | Stand |
 |---|---|
-| 750: 0–100 in 1,7–4,5 s, top 143–157 km/u, geen looping, remweg < 110 m | groen: 2,0 s, 148 km/u, 50 m |
+| 750: 0–100 in 1,7–4,5 s, top 143–157 km/u, geen looping, remweg < 110 m | groen: 2,2 s, 153 km/u (6000 N, versie 0.5.1) |
 | 750 rijdt 2 ronden op de baan zonder vallen (testrijder) | groen, 53,8 s per ronde |
 | Megaschans met de 750: > 2,3 s lucht, top > 25 m, landt | groen: 2,5 s, 30 m |
 | Megaschans met kortere aanloop (83 km/u) landt | groen |

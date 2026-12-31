@@ -31,11 +31,11 @@ const DAMP_IN := 1500.0
 const DAMP_OUT := 2100.0
 const BUMP := 85000.0
 ## Engine and top speed are per class; everything else is shared. See set_class().
-var ENGINE := 2250.0
-var VMAX := 27.0
+var ENGINE := 2600.0
+var VMAX := 27.5
 var bike_class := "250"
 ## engine force, top speed, how much of the drive lifts the front (a big bike is ridden further forward)
-const CLASSES := {"250": [2250.0, 27.0, 0.55, 19.0], "750": [4200.0, 46.0, 0.26, 23.0]}
+const CLASSES := {"250": [2600.0, 27.5, 0.5, 19.0], "750": [6000.0, 46.0, 0.2, 23.0]}
 var wheelie_k := 0.55
 var hard_landing := 19.0    # m/s into the ground that breaks the landing; the 750 carries more suspension
 const BRAKE_ACC := 13.0
@@ -97,6 +97,9 @@ var max_whip := 0.0
 var whip_entry := 1.0       # how crooked the bike was when the landing assist took over
 var in_assist := false
 var trick_dur := 1.0
+var land_slope := 0.0       # slope of the ground where this flight will touch down, along the travel
+var land_in := 9.0          # seconds until then
+var look_t := 0
 var last_turned := 0.0
 var score := 0
 var time := 0.0
@@ -228,6 +231,17 @@ func crash(reason: String) -> void:
 	crash_t = 0
 	pitch_rate = clampf(pitch_rate + (3.0 if pitch_rate >= 0 else -3.0), -7, 7)
 	crashed.emit(reason)
+
+## Where this flight ends and how the ground lies there, along the direction of travel.
+func _look_ahead() -> void:
+	land_in = air_left()
+	var t := land_in
+	var px := pos.x + vel.x * t
+	var pz := pos.z + vel.z * t
+	var f := Vector2(vel.x, vel.z)
+	if f.length() < 1.0: f = Vector2(-sin(yaw), -cos(yaw))
+	f = f.normalized() * 0.7
+	land_slope = atan2(track.height(px + f.x, pz + f.y) - track.height(px - f.x, pz - f.y), 1.4)
 
 ## Seconds until the wheels meet the ground ahead, on the current flight path.
 func air_left() -> float:
@@ -384,6 +398,9 @@ func step() -> void:
 		max_whip = 0.0
 		whip_entry = 1.0
 		in_assist = false
+		land_in = 9.0
+		land_slope = 0.0
+		look_t = 5
 	else:
 		air_time += DT
 		slip = 0
@@ -394,8 +411,13 @@ func step() -> void:
 		# that sags a little does not switch it off
 		var help := assist * (1.0 - smoothstep(0.2, 0.75, absf(lean_s)))
 		if help > 0.0:
+			# the nose follows the flight path, and as the ground nears it turns to the slope it will meet
+			look_t += 1
+			if look_t % 6 == 0: _look_ahead()
 			var path := atan2(vel.y, maxf(Vector2(vel.x, vel.z).length(), 3.0)) * 0.85
-			pr += (wrapf(path - pitch, -PI, PI) * 11.0 - pitch_rate * 3.5) * help
+			var w := clampf(1.0 - (land_in - 0.15) / 0.6, 0.0, 1.0)
+			var aim := lerp_angle(path, land_slope, w)
+			pr += (wrapf(aim - pitch, -PI, PI) * 11.0 - pitch_rate * 3.5) * help
 		pitch_rate += pr * DT
 		pitch_rate *= exp(-DT * 1.7)
 		var whip_to := steer_s * 1.05

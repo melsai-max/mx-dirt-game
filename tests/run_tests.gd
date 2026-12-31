@@ -565,7 +565,7 @@ func t_big() -> void:
 		top = maxf(top, m.pos.y)
 		if m.pos.z < 200 or why[0] != "": break
 	bar("megaschans", air[0] > 2.3 and top > 25.0 and why[0] == "", "%.1f s lucht, top %.0f m boven de startvlakte, val '%s', eind %.0f km/u" % [air[0], top, why[0], m.speed() * 3.6])
-	# slower must still land (a short run-up); faster is kept out by the mound behind the plateau
+	# a short run-up (80 km/h) must still land; faster is kept out by the mound behind the plateau
 	for boost in [-0.1]:
 		var s := BikeSim.new(w)
 		s.set_class("750")
@@ -579,3 +579,15 @@ func t_big() -> void:
 			if s.pos.z > 470 and s.pos.z < 472: atk[0] = s.speed() * 3.6
 			if s.pos.z < 200 or why2[0] != "": break
 		bar("megaschans-marge%+.0f" % (boost * 150), why2[0] == "", "%.0f km/u bij de schans, val '%s'" % [atk[0], why2[0]])
+	# and the 250, which only reaches about 75 km/h, gets a short flight and a soft landing
+	var q := BikeSim.new(w)
+	q.place_free(Vector3(200, 0, 505), 0.0)
+	q.throttle = 1.0
+	var why3 := [""]
+	var air3 := [0.0]
+	q.crashed.connect(func(x): why3[0] = x)
+	q.landed.connect(func(at, _qq, _f): air3[0] = maxf(air3[0], at))
+	for k in 120 * 14:
+		q.step()
+		if q.pos.z < 200 or why3[0] != "": break
+	bar("megaschans-250", why3[0] == "" and air3[0] > 1.0, "%.1f s lucht, val '%s'" % [air3[0], why3[0]])

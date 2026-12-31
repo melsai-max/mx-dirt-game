@@ -59,7 +59,7 @@ func _ready() -> void:
 	_new_ride()
 	_sound()
 	world.stream_now(bike.pos)
-	var defaults := {"quality": "normaal", "bike": "250", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
+	var defaults := {"quality": "normaal", "bike": "750", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
 	for k in defaults:
 		var v: Variant = cfg.get_value("settings", k, defaults[k])
 		hud.show_setting(k, v)
@@ -218,7 +218,7 @@ func _process(dt: float) -> void:
 		world.update(bike.pos)
 	visual.dust.speed_scale = 0.0 if paused else 1.0
 	hud.refresh(bike, best, dt)
-	hud.score_l.text = "Punten %d   beste %d" % [bike.score, best_score]
+	hud.score_l.text = "Punten %d   beste %d   motor %s" % [bike.score, best_score, bike.bike_class]
 	_hints()
 
 func _camera(p: Vector3, dt: float) -> void:

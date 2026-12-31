@@ -30,7 +30,7 @@ func drive(b: BikeSim) -> void:
 			if d < 32.0: vmax = minf(vmax, 21.0)
 	b.throttle = clampf((vmax - v) * 0.6, 0.0, 1.0)
 	# no full gas with the bars turned: a strong bike pushes wide
-	if v > 8.0: b.throttle *= 1.0 - 0.65 * absf(b.steer)
+	if v > 8.0: b.throttle *= (1.0 - 0.65 * absf(b.steer)) * sqrt(2600.0 / b.ENGINE)
 	b.brake = clampf((v - vmax) * 0.4 - 0.2, 0.0, 1.0)
 	b.lean = 0.0
 	if use_preload and b.grounded():

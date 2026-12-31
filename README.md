@@ -15,8 +15,8 @@ duinen, een canyon, mesa's, een berg met klimweg en een FMX-park, plus stunts me
 | APK bouwen | `tools/build_apk.sh` geeft `build/mx-dirt.apk` |
 
 ## Motoren
-- **250**: de baanmotor, 89 km/u, licht en wendbaar.
-- **750**: 148 km/u, 0–100 in 2 s, zwaardere vering (harder landen mag). Kies hem in Pauze → Motor.
+- **750** (standaard): 153 km/u, 0–100 in 2,2 s, 6000 N, zwaardere vering (harder landen mag).
+- **250**: de baanmotor, ~92 km/u, licht en wendbaar. Wisselen in Pauze → Motor; de HUD toont de motor.
 - **Megaschans** (Pauze → Ga naar → Mega): gebouwd op de 750 met vol gas vanaf het startplateau: 10 m
   hoge schans van 62°, top rond 30 m, landing als parabool in een uitgegraven dal. Een 250 haalt de snelheid niet.
 

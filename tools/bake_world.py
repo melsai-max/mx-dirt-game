@@ -211,7 +211,6 @@ hill = np.where((z > 556) & (z < 572), 6.0 * 0.5 * (1 - np.cos(2 * np.pi * (z - 
 H, F, TH = 10.0, 17.0, np.deg2rad(62)
 s = 470.0 - z
 kick = np.where((s >= 0) & (s <= F), H * (1 - np.cos(TH * np.clip(s, 0, F) / F)) / (1 - np.cos(TH)), 0.0)
-kick = np.where((s > F) & (s < F + 2.5), H * (1 - (s - F) / 2.5), kick)
 kick *= 1 - smoothstep(4.0, 5.5, u)
 # landing: 45 degree front from z 440 to 426, deck 14 m to z 424, then a 33 degree landing slope
 # that keeps going into a dug-out basin 12 m deep, rising back out at 9 degrees: fast or slow,
@@ -224,14 +223,26 @@ kick *= 1 - smoothstep(4.0, 5.5, u)
 # climb out. Built for the 750; a 250 does not carry the speed and is told so.
 lip = 470.0 - F
 xpl = lip - z
-par = 10.0 + 1.052 * xpl - 0.01378 * xpl ** 2 - 3.5 + 0.037 * xpl
-y80 = 10.0 + 1.052 * 80 - 0.01378 * 80 ** 2 - 3.5 + 0.037 * 80
-xf = 80 + (y80 + 12.0) / np.tan(np.deg2rad(45))
-land = np.where((xpl > 0) & (xpl <= 80), par, 0.0)
-land = np.where((xpl > 80) & (xpl <= xf), y80 - (xpl - 80) * np.tan(np.deg2rad(45)), land)
-land = np.where((xpl > xf) & (xpl <= xf + 10), -12.0, land)
-rise = 12.0 / np.tan(np.deg2rad(14))
-land = np.where(xpl > xf + 10, -12.0 * np.clip(1 - (xpl - xf - 10) / rise, 0, 1), land)
+# measured at the lip with 6000 N and no back-slope: vz 22.4, vy 23.2 -> y = 10 + 1.036 x - 0.01246 x^2.
+# A flat deck at lip height for 62 m catches every short flight on the flat. From there the ground
+# follows the DESCENDING branch of the full-gas flight, starting 16.3 m below it (so the deck and
+# the slope join without a step) and closing by 0.5 m per metre: the big flight touches down near
+# x = 93 within 15 degrees of the surface, and a flight 10 m shorter or longer still meets the same
+# gentle convergence. Then a 38 degree slope into a basin 14 m deep and a 14 degree climb out.
+XS = 62.0
+traj = 10.0 + 1.036 * xpl - 0.01246 * xpl ** 2
+y_xs = 10.0 + 1.036 * XS - 0.01246 * XS ** 2
+seg2 = traj - (y_xs - 10.0) + 0.5 * (xpl - XS)
+X2 = 93.0
+y2 = 10.0 + 1.036 * X2 - 0.01246 * X2 ** 2 - (y_xs - 10.0) + 0.5 * (X2 - XS)
+s2 = np.tan(np.deg2rad(38))
+xf = X2 + (y2 + 14.0) / s2
+rise = 14.0 / np.tan(np.deg2rad(14))
+land = np.where(xpl <= XS, 10.0, 0.0)
+land = np.where((xpl > XS) & (xpl <= X2), seg2, land)
+land = np.where((xpl > X2) & (xpl <= xf), y2 - s2 * (xpl - X2), land)
+land = np.where((xpl > xf) & (xpl <= xf + 10.0), -14.0, land)
+land = np.where(xpl > xf + 10.0, -14.0 * np.clip(1 - (xpl - xf - 10.0) / rise, 0, 1), land)
 land = np.where(xpl <= 0, 0.0, land)
 land *= 1 - smoothstep(13.0, 18.0, u)
 mfeat = np.where((xpl > 0) & (np.abs(MXg - cx) < 18.0), np.where(land < 0, land, np.maximum(kick, land)), np.maximum(hill, kick))
