@@ -55,7 +55,7 @@ void fragment() {
 
 	// layer weights
 	float t = smoothstep(0.35, 0.65, track + (mid - 0.5) * 0.3 + slope * 0.6 * step(0.01, track));
-	float gw = smoothstep(0.52, 0.68, macro + near_track * 0.3) * (1.0 - smoothstep(0.18, 0.34, slope)) * (1.0 - smoothstep(110.0, 190.0, hgt));
+	float gw = smoothstep(0.56, 0.72, macro + near_track * 0.34) * (1.0 - smoothstep(0.18, 0.34, slope)) * (1.0 - smoothstep(110.0, 190.0, hgt)) * (0.55 + 0.45 * near_track);
 	// mountain soil: dirt and scree take over from sand with height
 	float mw = smoothstep(35.0, 80.0, hgt + (macro2 - 0.5) * 30.0);
 	float rw = smoothstep(mix(0.30, 0.17, mw), mix(0.48, 0.34, mw), slope + (mid - 0.5) * 0.16);
@@ -76,7 +76,7 @@ void fragment() {
 	if (gw > 0.002) {
 		vec3 g1 = texture(grass_a, wp.xz * 0.23).rgb;
 		vec3 grass = g1 * 1.45 * mix(1.0, lum(texture(grass_a, wp.xz * 0.9 + 0.37).rgb) / 0.21, fade_fine * 0.8);
-		grass = mix(grass * vec3(1.35, 1.1, 0.55), grass, near_track * 0.8);
+		grass = mix(grass * vec3(1.25, 0.95, 0.5), grass, near_track * 0.8);
 		grass = mix(grass, grass * vec3(1.3, 1.1, 0.6), smoothstep(0.5, 0.82, macro));
 		grass *= 0.85 + 0.3 * mid;
 		vec2 gn = nrm(grass_n, wp.xz * 0.9) * 0.5 * fade_fine;

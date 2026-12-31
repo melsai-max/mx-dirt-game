@@ -85,5 +85,5 @@ func _init() -> void:
 	root.add_child(m)
 	await frames(3)
 	bar("beste-ronde-bewaard", is_equal_approx(m.best, 61.5), str(m.best))
-	m.cfg.erase_section("track1"); m.cfg.save(m.SAVE)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(m.SAVE))
 	quit(fails)

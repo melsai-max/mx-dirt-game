@@ -18,6 +18,17 @@ func _init() -> void:
 		m.world.stream_now(m.bike.pos)
 		m.hud.controls.active = true
 	for s in a[1].split(","):
+		# "air0.5" waits until the bike has been in the air for half a second
+		if s.begins_with("air"):
+			while m.bike.air_time < float(s.substr(3)):
+				if m.auto: m.auto.drive(m.bike)
+				else: m.bike.throttle = 1.0
+				m.bike.step()
+				if trick != "" and m.bike.air_time > 0.12 and m.bike.trick == "" and m.bike.air_tricks.is_empty(): m.bike.start_trick(trick)
+				if m.bike.time > 60.0: break
+			m.world.stream_now(m.bike.pos)
+			m._snap()
+			s = "%.2f" % (m.bike.time + 0.1)
 		# ride ahead without drawing, then draw the last half second so camera and dust settle
 		while m.bike.time < float(s) - 0.6:
 			if m.auto: m.auto.drive(m.bike)

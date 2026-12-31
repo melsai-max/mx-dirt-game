@@ -267,6 +267,34 @@ bcol = g_dark * 0.9 + (g_light * 1.15 - g_dark * 0.9) * idm[..., None]
 bcol = np.where((idm > 0.9)[..., None], g_dry, bcol)
 save("grass_card.png", bcol * (0.6 + 0.5 * h)[..., None], np.clip(h * 1.6, 0, 1))
 
+# ---------------------------------------------------------------- rider gear (u around the body, v top to bottom)
+G = 256
+x, y = grid(G)
+u, v = x / G, y / G
+orange = np.array([0.95, 0.30, 0.04]); navy = np.array([0.05, 0.16, 0.42]); white = np.array([0.92, 0.92, 0.9])
+weave = 0.92 + 0.08 * vnoise(G, 64)
+# jersey: orange, navy shoulder yoke, white diagonal flash, number block on the back (u ~ 0.5)
+col = np.tile(orange, (G, G, 1))
+col = np.where((v < 0.22)[..., None], navy, col)
+flash = (np.abs((v - 0.55) - 0.6 * (u - 0.5)) < 0.05) | (np.abs((v - 0.75) - 0.6 * (u - 0.5)) < 0.03)
+col = np.where((flash & (v > 0.25))[..., None], white, col)
+back = (np.abs(u - 0.5) < 0.16) & (v > 0.3) & (v < 0.62)
+col = np.where(back[..., None], white, col)
+save("jersey.png", col * weave[..., None])
+# pants: navy, orange knee and hip panels, white stripe down the side
+col = np.tile(navy, (G, G, 1))
+col = np.where(((v > 0.62) & (np.abs(((u + 0.25) % 0.5) - 0.25) < 0.12))[..., None], orange, col)
+col = np.where((np.abs(((u + 0.0) % 0.5) - 0.25) < 0.015)[..., None], white, col)
+col = np.where((v < 0.12)[..., None], orange * 0.9, col)
+save("pants.png", col * weave[..., None])
+# helmet: white with an orange swoosh and navy band
+col = np.tile(white, (G, G, 1))
+sw = np.abs((v - 0.45) - 0.25 * np.sin(u * 2 * np.pi * 2)) < 0.06
+col = np.where(sw[..., None], orange, col)
+col = np.where((np.abs(v - 0.62) < 0.02)[..., None], navy, col)
+col = np.where((v > 0.9)[..., None], navy, col)
+save("helmet.png", col)
+
 # ---------------------------------------------------------------- soft dust puff, shader noise
 D = 128
 x, y = grid(D)

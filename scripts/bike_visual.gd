@@ -9,6 +9,8 @@ const RUBBER := Color(0.035, 0.034, 0.033)
 const VISOR := Color(0.02, 0.02, 0.03)
 const CLOTH_O := Color(0.95, 0.30, 0.04, 0.99)
 const CLOTH_B := Color(0.05, 0.16, 0.42, 0.99)
+const FRAME := Color(0.95, 0.34, 0.06, 0.98)
+const MAG := Color(0.42, 0.43, 0.45)
 const METAL := Color(0.55, 0.56, 0.58)
 const WHITE := Color(0.92, 0.92, 0.9)
 const BLUE := Color(0.05, 0.16, 0.42)
@@ -20,6 +22,8 @@ var steer_node: Node3D
 var torso: MeshInstance3D
 var hips: MeshInstance3D
 var head: Node3D
+var chest_plate: MeshInstance3D
+var neck: MeshInstance3D
 var seg := {}
 var swing: Array[MeshInstance3D] = []
 var forks: Array[MeshInstance3D] = []
@@ -53,6 +57,8 @@ func surf(c: Color) -> StandardMaterial3D:
 	if c == METAL: return mat(c, 0.32, 0.9)
 	if c == RUBBER: return mat(c, 0.9)
 	if c == CLOTH_O or c == CLOTH_B: return mat(c, 0.85)
+	if c == FRAME: return mat(c, 0.3, 0.6, 0.6)
+	if c == MAG: return mat(c, 0.55, 0.7)
 	if c == DARK: return mat(c, 0.82)
 	if c == ORANGE or c == WHITE or c == BLUE: return mat(c, 0.38, 0.0, 0.4)
 	return mat(c)
@@ -164,6 +170,41 @@ static func knee(a: Vector3, b: Vector3, la: float, lb: float, hint: Vector3) ->
 	var h := sqrt(maxf(la * la - x * x, 0))
 	return a + u * x + (hint - u * hint.dot(u)).normalized() * h
 
+func textured(path: String, rough := 0.8, clear := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = World.tex(path)
+	m.roughness = rough
+	if clear > 0.0:
+		m.clearcoat_enabled = true
+		m.clearcoat = clear
+		m.clearcoat_roughness = 0.1
+	return m
+
+## A coil spring: a ring of small cylinders along a helix.
+func coil(p: Node3D, a: Vector3, b: Vector3, r: float, turns: int, wire: float, c: Color) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var axis := (b - a)
+	var L := axis.length()
+	axis /= L
+	var x := axis.cross(Vector3.RIGHT if absf(axis.x) < 0.9 else Vector3.UP).normalized()
+	var y := axis.cross(x)
+	var seg_n := turns * 10
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = wire; cyl.bottom_radius = wire; cyl.radial_segments = 5; cyl.rings = 0
+	var prev := a + x * r
+	for i in range(1, seg_n + 1):
+		var t := float(i) / seg_n
+		var ang := TAU * turns * t
+		var q := a + axis * (L * t) + (x * cos(ang) + y * sin(ang)) * r
+		var d := q - prev
+		cyl.height = d.length()
+		var up := d.normalized()
+		var side := up.cross(Vector3.BACK if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
+		st.append_from(cyl, 0, Transform3D(Basis(side, up, side.cross(up)), (prev + q) / 2))
+		prev = q
+	_mi(p, st.commit(), c)
+
 func _bike() -> void:
 	rear_wheel = _wheel(0.34, 0.115)
 	front_wheel = _wheel(0.355, 0.09)
@@ -181,11 +222,33 @@ func _bike() -> void:
 	box(body, Vector3(0.17, 0.26, 0.17), Vector3(0, -0.02, -0.10), METAL, 0.25)
 	box(body, Vector3(0.28, 0.10, 0.26), Vector3(0, -0.36, 0.0), DARK)
 	for s in [-1.0, 1.0]:
-		var f := _seg(body, 0.024, 0.024, METAL)
+		var f := _seg(body, 0.024, 0.024, FRAME)
 		span(f, Vector3(0.09 * s, 0.24, -0.38), Vector3(0.11 * s, -0.22, 0.20))
-		var g := _seg(body, 0.02, 0.02, METAL)
+		var g := _seg(body, 0.02, 0.02, FRAME)
 		span(g, Vector3(0.03 * s, 0.16, -0.42), Vector3(0.09 * s, -0.36, -0.14))
+		var sub := _seg(body, 0.016, 0.016, FRAME)
+		span(sub, Vector3(0.1 * s, 0.2, 0.1), Vector3(0.12 * s, 0.3, 0.6))
+		var sub2 := _seg(body, 0.014, 0.014, FRAME)
+		span(sub2, Vector3(0.11 * s, -0.1, 0.22), Vector3(0.12 * s, 0.28, 0.58))
 		box(body, Vector3(0.14, 0.02, 0.05), Vector3(0.2 * s, -0.34, 0.08), METAL)
+		# radiator behind the shroud, with louvres
+		box(body, Vector3(0.03, 0.22, 0.14), Vector3(0.14 * s, 0.05, -0.3), DARK)
+		for k in 5: box(body, Vector3(0.035, 0.012, 0.14), Vector3(0.145 * s, -0.04 + k * 0.045, -0.3), MAG)
+	# cylinder fins, clutch and ignition covers
+	for k in 4: box(body, Vector3(0.2, 0.012, 0.19), Vector3(0, 0.03 + k * 0.035, -0.08), MAG)
+	var cc := CylinderMesh.new()
+	cc.top_radius = 0.1; cc.bottom_radius = 0.1; cc.height = 0.03; cc.radial_segments = 14
+	_put(body, cc, Vector3(0.13, -0.22, -0.02), MAG).rotation.z = PI / 2
+	var ic := CylinderMesh.new()
+	ic.top_radius = 0.08; ic.bottom_radius = 0.08; ic.height = 0.03; ic.radial_segments = 14
+	_put(body, ic, Vector3(-0.13, -0.2, -0.04), MAG).rotation.z = PI / 2
+	# shock spring
+	coil(body, Vector3(0, 0.2, 0.13), Vector3(0, -0.2, 0.24), 0.045, 7, 0.009, Color(0.95, 0.75, 0.08))
+	# shift lever and brake pedal
+	var lev := _seg(body, 0.01, 0.01, METAL)
+	span(lev, Vector3(-0.14, -0.3, -0.02), Vector3(-0.2, -0.32, -0.2))
+	var ped := _seg(body, 0.01, 0.01, METAL)
+	span(ped, Vector3(0.15, -0.3, 0.02), Vector3(0.2, -0.3, -0.18))
 	# exhaust header curls out of the cylinder head, then runs back to the can
 	var hd := box(body, Vector3(0.16, 0.14, 0.16), Vector3(0, 0.14, -0.08), METAL, 0.25)
 	hd.material_override = mat(Color(0.35, 0.36, 0.38), 0.5, 0.8)
@@ -201,6 +264,15 @@ func _bike() -> void:
 	# plastics: side view coordinates are (z, y)
 	panel(body, [Vector2(-0.46, 0.16), Vector2(-0.40, 0.33), Vector2(-0.12, 0.34), Vector2(-0.02, 0.24), Vector2(-0.10, 0.10), Vector2(-0.30, -0.06)], 0.19, ORANGE, 0.55)
 	panel(body, [Vector2(-0.36, 0.05), Vector2(-0.12, 0.13), Vector2(-0.2, 0.0), Vector2(-0.3, -0.08)], 0.215, WHITE, 0.95)
+	for s in [-1.0, 1.0]:
+		var pl := Label3D.new()
+		pl.text = "7"
+		pl.font_size = 96
+		pl.pixel_size = 0.0014
+		pl.modulate = DARK
+		pl.outline_size = 0
+		pl.transform = Transform3D(Basis(Vector3.UP, PI / 2 * s), Vector3(0.222 * s, 0.03, -0.24))
+		body.add_child(pl)
 	panel(body, [Vector2(-0.16, 0.30), Vector2(-0.14, 0.36), Vector2(0.62, 0.38), Vector2(0.66, 0.33), Vector2(0.3, 0.25)], 0.10, DARK, 0.85)
 	panel(body, [Vector2(0.16, 0.02), Vector2(0.12, 0.26), Vector2(0.56, 0.30), Vector2(0.60, 0.16)], 0.145, WHITE, 0.8)
 	panel(body, [Vector2(0.48, 0.27), Vector2(0.50, 0.33), Vector2(1.02, 0.44), Vector2(1.03, 0.40)], 0.095, ORANGE, 0.8)
@@ -218,6 +290,17 @@ func _bike() -> void:
 		span(b, Vector3(0.05 * s, 0.04, 0.0), Vector3(0.13 * s, 0.17, 0.09))
 	box(steer_node, Vector3(0.22, 0.24, 0.03), Vector3(0, 0.05, -0.09), WHITE, -0.35)
 	box(steer_node, Vector3(0.2, 0.06, 0.06), Vector3(0, 0.19, 0.10), ORANGE)
+	# triple clamps, levers, fork guards, brake caliper and hose
+	box(steer_node, Vector3(0.26, 0.03, 0.08), Vector3(0, 0.06, 0.02), MAG)
+	box(steer_node, Vector3(0.26, 0.03, 0.08), Vector3(0, -0.1, 0.0), MAG)
+	for s in [-1.0, 1.0]:
+		var lv := _seg(steer_node, 0.008, 0.006, METAL)
+		span(lv, Vector3(0.2 * s, 0.17, 0.12), Vector3(0.36 * s, 0.17, 0.2))
+		var guard := _seg(steer_node, 0.045, 0.04, ORANGE)
+		span(guard, Vector3(0.095 * s, -0.12, 0.0), Vector3(0.095 * s, -0.6, 0.0))
+	box(steer_node, Vector3(0.05, 0.1, 0.06), Vector3(-0.12, -0.72, 0.06), MAG)
+	var hose := _seg(steer_node, 0.006, 0.006, DARK)
+	span(hose, Vector3(-0.12, 0.1, 0.1), Vector3(-0.12, -0.7, 0.06))
 	var l := Label3D.new()
 	l.text = "7"
 	l.font_size = 96
@@ -245,21 +328,43 @@ func _rider() -> void:
 		el.radius = 0.052; el.height = 0.1; el.radial_segments = 8; el.rings = 4
 		seg["elbow" + s] = _put(body, el, Vector3.ZERO, CLOTH_O)
 	var tm := CapsuleMesh.new()
-	tm.radius = 0.155; tm.height = 0.62; tm.radial_segments = 10; tm.rings = 3
+	tm.radius = 0.165; tm.height = 0.62; tm.radial_segments = 12; tm.rings = 4
 	torso = _put(body, tm, Vector3.ZERO, CLOTH_O)
+	torso.material_override = textured("jersey", 0.85)
 	var hm := CapsuleMesh.new()
-	hm.radius = 0.13; hm.height = 0.34; hm.radial_segments = 10; hm.rings = 3
+	hm.radius = 0.135; hm.height = 0.34; hm.radial_segments = 12; hm.rings = 3
 	hips = _put(body, hm, Vector3.ZERO, CLOTH_B)
+	hips.material_override = textured("pants", 0.85)
+	# chest protector and neck brace
+	chest_plate = box(body, Vector3(0.26, 0.3, 0.06), Vector3.ZERO, DARK)
+	chest_plate.material_override = mat(Color(0.1, 0.1, 0.11), 0.35, 0.0, 0.5)
+	var nb := TorusMesh.new()
+	nb.inner_radius = 0.13; nb.outer_radius = 0.19; nb.rings = 12; nb.ring_segments = 6
+	neck = _put(body, nb, Vector3.ZERO, WHITE)
+	for s in ["L", "R"]:
+		seg["thigh" + s].material_override = textured("pants", 0.85)
+		seg["uarm" + s].material_override = textured("jersey", 0.85)
+		seg["farm" + s].material_override = textured("jersey", 0.85)
+		for k in 3:
+			seg["buckle%s%d" % [s, k]] = box(body, Vector3(0.1, 0.03, 0.05), Vector3.ZERO, MAG)
 	head = Node3D.new()
 	body.add_child(head)
 	var sm := SphereMesh.new()
 	sm.radius = 0.145; sm.height = 0.30; sm.radial_segments = 14; sm.rings = 8
-	_put(head, sm, Vector3.ZERO, WHITE).material_override = mat(WHITE, 0.2, 0.0, 1.0)
+	_put(head, sm, Vector3.ZERO, WHITE).material_override = textured("helmet", 0.2, 1.0)
 	box(head, Vector3(0.17, 0.11, 0.15), Vector3(0, -0.085, -0.115), WHITE)
 	box(head, Vector3(0.21, 0.085, 0.05), Vector3(0, 0.01, -0.125), VISOR).material_override = mat(VISOR, 0.08, 1.0)
 	box(head, Vector3(0.21, 0.02, 0.19), Vector3(0, 0.115, -0.17), ORANGE, 0.2)
 	box(head, Vector3(0.05, 0.02, 0.24), Vector3(0, 0.148, 0.0), ORANGE)
 	box(head, Vector3(0.23, 0.03, 0.26), Vector3(0, 0.03, 0.0), DARK)   # goggle strap
+	var bn := Label3D.new()
+	bn.text = "7"
+	bn.font_size = 110
+	bn.pixel_size = 0.0016
+	bn.modulate = BLUE
+	bn.outline_size = 0
+	torso.add_child(bn)
+	bn.position = Vector3(0, 0.1, 0.168)
 
 func _dust() -> void:
 	dust = CPUParticles3D.new()
@@ -372,6 +477,8 @@ func _pose_rider(b: BikeSim) -> void:
 	span(hips, hip - Vector3(0.09, 0, 0), hip + Vector3(0.09, 0, 0))
 	hips.basis = Basis(Vector3.BACK, PI / 2)
 	torso.transform = Transform3D(Basis(Quaternion(Vector3.UP, tdir)), hip.lerp(chest, 0.55))
+	chest_plate.transform = torso.transform.translated_local(Vector3(0, 0.06, -0.15))
+	neck.transform = Transform3D(Basis(Quaternion(Vector3.UP, tdir)), chest + tdir * 0.1)
 	head.position = chest + tdir * 0.17 + Vector3(0, 0.13, -0.03)
 	head.rotation = Vector3(-0.12 - ln * 0.15, -b.steer_s * 0.35, -b.roll * 0.45)
 	for i in 2:
@@ -391,6 +498,8 @@ func _pose_rider(b: BikeSim) -> void:
 		span(seg["shin" + k], kn, foot)
 		seg["knee" + k].position = kn
 		seg["boot" + k].position = foot + Vector3(0.01 * s, -0.04, -0.05)
+		var sdir := (kn - foot).normalized()
+		for q in 3: seg["buckle%s%d" % [k, q]].position = foot + sdir * (0.08 + q * 0.09) + Vector3(0.0, 0.0, -0.06)
 		var hand := steer_node.transform * Vector3(0.33 * s, 0.17, 0.10)
 		if pose.has("hand" + k): hand = hand.lerp(pose["hand" + k] as Vector3, tk)
 		var sh := chest + Vector3(0.18 * s, 0.03, 0)
