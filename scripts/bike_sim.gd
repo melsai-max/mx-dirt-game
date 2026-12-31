@@ -1,0 +1,353 @@
+class_name BikeSim
+extends RefCounted
+## Deterministic motocross bike. No engine physics: a body in the plane of travel
+## (position, velocity, yaw, pitch) on two sprung wheels, with lean and whip on top.
+## Same inputs -> same ride, bit for bit. All tuning lives in the constants below.
+
+signal landed(air_time: float, quality: float, flips: int)
+signal crashed(reason: String)
+signal popped(power: float)
+
+const DT := 1.0 / 120.0
+const G := 12.5
+const MASS := 220.0
+const INERTIA := 62.0
+const FRONT := 0.74
+const REAR := -0.68
+const HIP := -0.15        # suspension mount relative to centre of mass
+const SUSP := 0.42        # mount to wheel centre, fully extended
+const TRAVEL := 0.32
+const R := 0.34
+const SPRING := 12500.0
+const DAMP_IN := 1500.0
+const DAMP_OUT := 2100.0
+const BUMP := 85000.0
+const ENGINE := 2250.0
+const VMAX := 27.0
+const BRAKE_ACC := 13.0
+const GRIP := 1.12
+const TURN_R := 4.2
+const AIR_PITCH := 8.0
+const POP := 3.0
+const CRASH_TIME := 1.6
+
+var track: TrackData
+# inputs, -1..1 / 0..1
+var steer := 0.0
+var throttle := 0.0
+var brake := 0.0
+var lean := 0.0           # + = weight back (nose up), - = forward
+var assist := 0.6         # 0..1
+# state
+var pos: Vector3
+var vel: Vector3
+var yaw := 0.0
+var yaw_rate := 0.0
+var pitch := 0.0
+var pitch_rate := 0.0
+var roll := 0.0           # + = leaning right
+var whip := 0.0
+var steer_s := 0.0
+var lean_s := 0.0
+var comp := [0.0, 0.0]    # front, rear suspension travel used
+var contact := [false, false]
+var spin := [0.0, 0.0]
+var slip := 0.0           # sideways speed of the tyres
+var wheelspin := 0.0
+var charge := 0.0
+var release_t := 0.0
+var release_power := 0.0
+var pop_done := false
+var air_time := 0.0
+var air_pitch0 := 0.0
+var is_crashed := false
+var crash_t := 0.0
+var respawns := 0
+var idx := 0
+var progress := 0.0       # metres ridden along the track since the start line
+var lap := 0
+var lap_time := 0.0
+var last_lap := 0.0
+var lap_valid := true
+var time := 0.0
+
+func _init(t: TrackData, start_idx := 0) -> void:
+	track = t
+	place(start_idx)
+
+func place(i: int) -> void:
+	idx = posmod(i, track.count())
+	var c := track.center[idx]
+	var d := track.dir_at(idx)
+	yaw = atan2(-d.x, -d.z)
+	var a := c + d * FRONT
+	var b := c + d * REAR
+	pitch = atan2(track.height(a.x, a.z) - track.height(b.x, b.z), FRONT - REAR)
+	pos = Vector3(c.x, track.height(c.x, c.z) + 0.95, c.z)
+	vel = Vector3.ZERO
+	yaw_rate = 0; pitch_rate = 0; roll = 0; whip = 0; steer_s = 0; lean_s = 0
+	charge = 0; release_t = 0; air_time = 0; is_crashed = false; slip = 0; wheelspin = 0
+	comp = [0.0, 0.0]
+	contact = [false, false]
+
+func right() -> Vector3:
+	return Vector3(cos(yaw), 0, -sin(yaw))
+
+func forward() -> Vector3:
+	return Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+
+func up() -> Vector3:
+	return right().cross(forward())
+
+func speed() -> float:
+	return vel.length()
+
+func grounded() -> bool:
+	return contact[0] or contact[1]
+
+func respawn() -> void:
+	respawns += 1
+	var back := idx
+	# restart before an obstacle, never on top of one
+	for f in track.features:
+		var into := posmod(idx - int(f.start), track.count())
+		if into < 90:
+			back = f.start - 40
+			break
+	var before := idx
+	place(back)
+	progress -= posmod(before - idx, track.count()) * track.spacing
+
+func crash(reason: String) -> void:
+	if is_crashed: return
+	is_crashed = true
+	crash_t = 0
+	pitch_rate = clampf(pitch_rate + (3.0 if pitch_rate >= 0 else -3.0), -7, 7)
+	crashed.emit(reason)
+
+## One 1/120 s step.
+func step() -> void:
+	time += DT
+	lap_time += DT
+	if is_crashed:
+		_step_crashed()
+		return
+	steer_s = move_toward(steer_s, clampf(steer, -1, 1), DT * 6.0)
+	lean_s = move_toward(lean_s, clampf(lean, -1, 1), DT * 9.0)
+	var rt := right()
+	var fw := forward()
+	var u := rt.cross(fw)
+	var was_air := not grounded()
+	var acc := Vector3(0, -G, 0)
+	var torque := 0.0
+	var load_n := 0.0
+	var n_avg := Vector3.ZERO
+	var rear_n := 0.0
+	var rear_c := Vector3.ZERO
+	var rear_nrm := Vector3.UP
+	for i in 2:
+		var off := FRONT if i == 0 else REAR
+		var c := pos + fw * off + u * (HIP - SUSP)
+		var n := track.normal(c.x, c.z)
+		var depth := R - (c.y - track.height(c.x, c.z)) * n.y
+		var align := n.dot(u)
+		contact[i] = depth > 0.0 and align > 0.25
+		if not contact[i]:
+			comp[i] = move_toward(comp[i], 0.0, DT * 3.0)
+			continue
+		var x := depth / maxf(align, 0.4)
+		comp[i] = clampf(x, 0.0, TRAVEL)
+		var arm := c - pos
+		var v_pt := vel + rt.cross(arm) * pitch_rate
+		var closing := -v_pt.dot(n)
+		var f := SPRING * x + (DAMP_IN if closing > 0.0 else DAMP_OUT) * closing
+		if x > TRAVEL: f += BUMP * (x - TRAVEL)
+		f = clampf(f, 0.0, 45000.0)
+		acc += n * (f / MASS)
+		torque += rt.dot(arm.cross(n * f))
+		load_n += f
+		n_avg += n * maxf(f, 1.0)
+		if i == 1:
+			rear_n = f
+			rear_c = arm - n * R
+			rear_nrm = n
+	var g_now := grounded()
+	if g_now and was_air and air_time > 0.2:
+		if _land(n_avg.normalized(), fw): return
+	wheelspin = move_toward(wheelspin, 0.0, DT * 3.0)
+	if g_now:
+		n_avg = n_avg.normalized()
+		var surf := track.on_track(pos.x, pos.z)
+		var grip := GRIP * lerpf(0.72, 1.0, surf)
+		var ld := clampf(load_n / (MASS * G), 0.0, 2.0)
+		var t := (fw - n_avg * fw.dot(n_avg)).normalized()
+		var v := vel.dot(t)
+		# engine through the rear tyre
+		if contact[1] and throttle > 0.0:
+			var tr := (fw - rear_nrm * fw.dot(rear_nrm)).normalized()
+			var want := throttle * ENGINE * clampf(1.0 - pow(maxf(v, 0.0) / VMAX, 2.2), 0.0, 1.0)
+			var maxf_ := rear_n * grip * 1.25 + 350.0
+			if want > maxf_: wheelspin = minf(wheelspin + DT * 8.0, 1.0)
+			var f := minf(want, maxf_)
+			acc += tr * (f / MASS)
+			torque += rt.dot(rear_c.cross(tr * f)) * 0.42
+		if brake > 0.0:
+			var b := minf(BRAKE_ACC * brake * grip * minf(ld, 1.2), absf(v) / DT)
+			acc -= t * b * signf(v)
+			if contact[0]: torque -= b * MASS * 0.18 * signf(v)
+		acc -= t * (v * lerpf(0.42, 0.03, surf) + 0.0018 * v * absf(v))
+		# steering: tight at walking pace, grip limited at speed; banking adds to it
+		var bankg := absf(n_avg.dot(rt)) * G
+		var lat_max := G * grip * maxf(ld, 0.35) + bankg
+		var lim := minf(absf(v) / TURN_R, (G * grip * 0.95 + bankg) / maxf(absf(v), 1.0))
+		var slide := 1.0 + 0.22 * throttle * absf(steer_s)
+		var bite := 1.0 if contact[0] else 0.45
+		yaw_rate = lerpf(yaw_rate, -steer_s * lim * slide * bite * signf(v), 1.0 - exp(-DT * 9.0))
+		var rs := (rt - n_avg * rt.dot(n_avg)).normalized()
+		slip = vel.dot(rs)
+		acc += rs * clampf(-slip * 16.0, -lat_max, lat_max)
+		var lean_to := atan2(-yaw_rate * v, G) * 0.9
+		roll = lerpf(roll, clampf(lean_to, -0.95, 0.95), 1.0 - exp(-DT * 9.0))
+		whip = lerpf(whip, 0.0, 1.0 - exp(-DT * 10.0))
+		# body weight, and a helping hand against looping out / going over the bars
+		torque += lean_s * MASS * G * 0.13
+		var rel := wrapf(pitch - asin(clampf(t.y, -1, 1)), -PI, PI)
+		if contact[0] != contact[1]:
+			var over := maxf(absf(rel) - 0.35, 0.0) * signf(rel)
+			torque -= (over * 5200.0 + rel * 500.0 + pitch_rate * 190.0) * (0.45 + assist * 0.8)
+		_preload_ground()
+		air_time = 0.0
+		air_pitch0 = pitch
+		pop_done = false
+	else:
+		air_time += DT
+		slip = 0
+		_preload_air()
+		yaw_rate *= exp(-DT * 1.2)
+		var pr := lean_s * AIR_PITCH + throttle * 0.5 - brake * 1.4
+		if absf(lean_s) < 0.15:
+			# hands off: the nose follows the flight path
+			var path := atan2(vel.y, maxf(Vector2(vel.x, vel.z).length(), 3.0)) * 0.85
+			pr += (wrapf(path - pitch, -PI, PI) * 11.0 - pitch_rate * 3.5) * assist
+		pitch_rate += pr * DT
+		pitch_rate *= exp(-DT * 1.7)
+		whip = lerpf(whip, steer_s * 1.05, 1.0 - exp(-DT * (3.2 if absf(steer_s) > 0.1 else 6.5)))
+		roll = lerpf(roll, 0.0, 1.0 - exp(-DT * 4.0))
+		acc -= vel * 0.012
+	vel += acc * DT
+	pitch_rate = clampf(pitch_rate + torque / INERTIA * DT, -9.0, 9.0)
+	if g_now: pitch_rate *= exp(-DT * 2.5)
+	pos += vel * DT
+	pitch += pitch_rate * DT
+	yaw = wrapf(yaw + yaw_rate * DT, -PI, PI)
+	_unstick()
+	var vf := vel.dot(forward())
+	spin[0] += vf / R * DT
+	spin[1] += (vf + wheelspin * 14.0) / R * DT
+	var head := pos + up() * 0.85
+	if head.y < track.height(head.x, head.z) + 0.05: crash("over de kop")
+	_progress()
+
+func _preload_ground() -> void:
+	release_t = maxf(release_t - DT, 0.0)
+	if lean_s > 0.4:
+		charge = minf(charge + DT / 0.32, 1.0)
+	elif charge > 0.0:
+		if charge > 0.25:
+			release_t = 0.28
+			release_power = charge
+		charge = 0.0
+
+func _preload_air() -> void:
+	# released just before leaving the lip, or just after: both count
+	if pop_done: return
+	if air_time > 0.14:
+		pop_done = true
+		charge = 0.0
+		release_t = 0.0
+		return
+	if charge > 0.25 and lean_s < 0.4:
+		release_t = 0.28
+		release_power = charge
+	if release_t > 0.0 and air_time > 0.03 and vel.y > 1.0:
+		vel.y += POP * release_power
+		pop_done = true
+		charge = 0.0
+		release_t = 0.0
+		popped.emit(release_power)
+
+## Returns true when the landing is a crash.
+func _land(n: Vector3, fw: Vector3) -> bool:
+	var flat := Vector3(-sin(yaw), 0, -cos(yaw))
+	var slope := atan2(-(n.x * flat.x + n.z * flat.z), n.y)
+	var diff := wrapf(pitch - slope, -PI, PI)
+	var hit := -vel.dot(n)
+	var turned := pitch - air_pitch0
+	var flips := int(round(absf(turned) / TAU)) if absf(turned) > 4.5 else 0
+	pitch = slope + diff
+	if diff < -0.75: crash("neus in de grond"); return true
+	if diff > 1.1: crash("te ver achterover"); return true
+	if absf(whip) > 0.7: crash("dwars geland"); return true
+	if hit > 15.5: crash("te hard geland"); return true
+	var q := clampf(1.0 - absf(diff) / 0.75 * 0.6 - absf(whip) * 0.6 - maxf(hit - 4.0, 0.0) / 14.0, 0.0, 1.0)
+	vel *= lerpf(0.86, 1.0, clampf(q * 1.5, 0.0, 1.0))
+	if air_time > 0.35: landed.emit(air_time, q, flips)
+	return false
+
+## Suspension out of travel: the wheel stops at the ground, it never goes through.
+func _unstick() -> void:
+	var fw := forward()
+	var u := up()
+	for i in 2:
+		var c := pos + fw * (FRONT if i == 0 else REAR) + u * (HIP - SUSP + TRAVEL + 0.06)
+		var n := track.normal(c.x, c.z)
+		var pen := R - (c.y - track.height(c.x, c.z)) * n.y
+		if pen > 0.0:
+			pos += n * pen
+			var vn := vel.dot(n)
+			if vn < 0.0: vel -= n * vn
+	var floor_y := track.height(pos.x, pos.z) + 0.3
+	if pos.y < floor_y:
+		pos.y = floor_y
+		vel.y = maxf(vel.y, 0.0)
+
+func _step_crashed() -> void:
+	crash_t += DT
+	vel.y -= G * DT
+	pos += vel * DT
+	pitch += pitch_rate * DT
+	roll = lerpf(roll, 1.35, DT * 4.0)
+	var h := track.height(pos.x, pos.z) + 0.45
+	if pos.y < h:
+		pos.y = h
+		var n := track.normal(pos.x, pos.z)
+		var vn := vel.dot(n)
+		if vn < 0.0: vel -= n * vn * 1.25
+		vel *= exp(-DT * 3.5)
+		pitch_rate *= exp(-DT * 4.0)
+	contact = [false, false]
+	if crash_t > CRASH_TIME: respawn()
+
+func _progress() -> void:
+	if not track.inside(pos):
+		respawn()
+		return
+	var n := track.count()
+	var ni := track.nearest(pos, idx)
+	var d := posmod(ni - idx + n / 2, n) - n / 2
+	if absi(d) > 40: lap_valid = false     # cut across the infield
+	if track.dist2_to(ni, pos) > 40.0 * 40.0: return
+	var crossed := d > 0 and ni < idx
+	idx = ni
+	progress += d * track.spacing
+	if crossed:
+		if lap_valid and progress > (lap + 0.9) * n * track.spacing:
+			lap += 1
+			last_lap = lap_time
+		else:
+			progress = lap * n * track.spacing
+		lap_time = 0.0
+		lap_valid = true
+
+func state_hash() -> int:
+	return hash([pos, vel, yaw, pitch, pitch_rate, roll, whip, comp, idx, lap, respawns])

@@ -1,0 +1,31 @@
+name: APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Godot 4.8
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/4.8-stable
+          mkdir -p /tmp/g && cd /tmp/g
+          curl -sfLO $B/Godot_v4.8-stable_linux.x86_64.zip
+          curl -sfLO $B/Godot_v4.8-stable_export_templates.tpz
+          curl -sfLO $B/SHA512-SUMS.txt
+          sha512sum -c --ignore-missing SHA512-SUMS.txt
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip
+          sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
+          T=~/.local/share/godot/export_templates/4.8.stable
+          mkdir -p $T && unzip -ojq Godot_v4.8-stable_export_templates.tpz 'templates/android_*.apk' templates/version.txt -d $T
+          sudo apt-get update -q && sudo apt-get install -yq apksigner adb
+      - run: godot --headless --import || true
+      - run: tests/run_all.sh
+      - run: timeout 120 godot --headless --fixed-fps 60 --script tests/input_test.gd
+      - run: ANDROID_HOME= tools/build_apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mx-dirt-apk
+          path: build/mx-dirt.apk

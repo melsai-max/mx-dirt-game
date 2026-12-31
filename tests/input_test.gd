@@ -1,0 +1,52 @@
+extends SceneTree
+## Real touch events through the real scene: thumbs in, riding out.
+var fails := 0
+func bar(n: String, ok: bool, m := "") -> void:
+	print("%s %s  %s" % ["PASS" if ok else "FAIL", n, m])
+	if not ok: fails += 1
+func touch(i: int, p: Vector2, on: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = i; e.position = root.get_final_transform() * p; e.pressed = on
+	Input.parse_input_event(e)
+func drag(i: int, p: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = i; e.position = root.get_final_transform() * p
+	Input.parse_input_event(e)
+func frames(n: int) -> void:
+	for i in n: await process_frame
+func _init() -> void:
+	root.size = Vector2i(1280, 720)
+	var m: Node = load("res://main.tscn").instantiate()
+	root.add_child(m)
+	await frames(3)
+	var c: TouchControls = m.hud.controls
+	bar("knoppen-in-beeld", Rect2(Vector2.ZERO, c.size).has_point(c.gas_pos()) and Rect2(Vector2.ZERO, c.size).has_point(c.brake_pos()), str(c.gas_pos()))
+	touch(0, Vector2(200, 560), true)
+	touch(1, c.gas_pos(), true)
+	await frames(60)
+	bar("gas", c.throttle == 1.0 and m.bike.speed() > 3.0, "%.1f m/s" % m.bike.speed())
+	drag(0, Vector2(330, 560))
+	drag(1, c.gas_pos() + Vector2(0, 80))
+	await frames(3)
+	bar("sturen+gewicht+gas-tegelijk", c.steer > 0.9 and c.lean > 0.9 and c.throttle == 1.0, "steer %.2f lean %.2f" % [c.steer, c.lean])
+	touch(1, c.gas_pos(), false)
+	touch(0, Vector2(330, 560), false)
+	await frames(3)
+	bar("loslaten", c.throttle == 0.0 and c.steer == 0.0 and c.lean == 0.0)
+	touch(2, c.brake_pos(), true)
+	await frames(150)
+	bar("rem", m.bike.speed() < 0.5, "%.2f m/s" % m.bike.speed())
+	touch(2, c.brake_pos(), false)
+	touch(3, c.pause_pos(), true)
+	touch(3, c.pause_pos(), false)
+	await frames(3)
+	var t: float = m.bike.time
+	await frames(10)
+	bar("pauze", m.paused and m.bike.time == t and m.hud.panel.visible)
+	m.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	await frames(10)
+	bar("terugknop-hervat", not m.paused and m.bike.time > t)
+	m.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	await frames(2)
+	bar("app-naar-achtergrond-pauzeert", m.paused)
+	quit(fails)

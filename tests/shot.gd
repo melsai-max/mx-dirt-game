@@ -1,0 +1,34 @@
+extends SceneTree
+## xvfb-run godot --script tests/shot.gd -- <outdir> <sec,sec,...>   (autopilot, touches faked)
+func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	var m: Node = load("res://main.tscn").instantiate()
+	root.add_child(m)
+	await process_frame
+	m.auto = Autopilot.new()
+	m.auto.use_preload = true
+	for s in a[1].split(","):
+		# ride ahead without drawing, then draw the last half second so camera and dust settle
+		while m.bike.time < float(s) - 0.6: m.auto.drive(m.bike); m.bike.step()
+		m._snap()
+		while m.bike.time < float(s): await process_frame
+		await process_frame
+		if a.size() > 2 and a[2] == "side":
+			var c := Camera3D.new()
+			m.add_child(c)
+			c.fov = 40
+			m.set_process(false)
+			c.make_current()
+			var b: Basis = m.visual.global_basis
+			c.position = m.visual.position + b.x * 3.4 - b.z * 1.6 + Vector3(0, 0.6, 0)
+			c.look_at(m.visual.position + Vector3(0, 0.05, 0))
+			m.visual.dust.visible = false
+			for i in 2: await process_frame
+			m.set_process(true)
+			c.queue_free()
+		root.get_texture().get_image().save_png("%s/s%s.png" % [a[0], s])
+	if a.size() > 2 and a[2] == "menu":
+		m.set_paused(true)
+		for i in 3: await process_frame
+		root.get_texture().get_image().save_png("%s/menu.png" % a[0])
+	quit()
