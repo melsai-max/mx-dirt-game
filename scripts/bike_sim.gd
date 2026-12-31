@@ -88,6 +88,9 @@ var trick_t := 0.0
 var trick_amount := 0.0     # 0 = on the bike, 1 = full pose; visuals blend on this
 var air_tricks: Array = []
 var max_whip := 0.0
+var whip_entry := 1.0       # how crooked the bike was when the landing assist took over
+var in_assist := false
+var trick_dur := 1.0
 var last_turned := 0.0
 var score := 0
 var time := 0.0
@@ -139,6 +142,9 @@ func place_free(p: Vector3, y: float) -> void:
 	charge = 0; release_t = 0; air_time = 0; is_crashed = false; slip = 0; wheelspin = 0
 	comp = [0.0, 0.0]
 	contact = [false, false]
+	trick = ""; trick_t = 0.0; trick_amount = 0.0
+	air_tricks.clear(); max_whip = 0.0
+	lap_time = 0.0
 	safe.clear()
 	if track.has_world:
 		idx = track.nearest(pos)
@@ -149,16 +155,45 @@ func _record_safe() -> void:
 	if safe_t < 0.5: return
 	safe_t = 0.0
 	if not grounded() or is_crashed or absf(pitch) > 0.4 or absf(roll) > 0.6: return
-	if track.slope(pos.x, pos.z) > 0.5: return
+	if track.slope(pos.x, pos.z) > 0.3 or _blocked(pos): return
 	safe.append([pos, yaw])
 	if safe.size() > 6: safe.pop_front()
+
+func _blocked(p: Vector3) -> bool:
+	for o in track.obstacles_near(p):
+		if o.z > 0.0 and Vector2(p.x - o.x, p.z - o.y).length() < o.z + 1.0: return true
+	return false
+
+## Nearest gentle, clear ground within 40 m, facing downhill: a fall on a face never puts you
+## back on the face.
+func _sane_spot(from: Vector3) -> Array:
+	var best := from
+	var found := track.slope(from.x, from.z) < 0.3 and not _blocked(from)
+	if not found:
+		for r in [6.0, 12.0, 20.0, 30.0, 40.0]:
+			for k in 8:
+				var a := TAU * k / 8.0
+				var p := from + Vector3(cos(a) * r, 0, sin(a) * r)
+				if track.inside(p) and track.slope(p.x, p.z) < 0.3 and not _blocked(p):
+					best = p
+					found = true
+					break
+			if found: break
+	var n := track.normal(best.x, best.z)
+	var down := Vector3(n.x, 0, n.z)
+	var y := yaw
+	if down.length() > 0.05: y = atan2(-down.x, -down.z)
+	return [best, y]
 
 func respawn() -> void:
 	respawns += 1
 	if free_mode or (track.has_world and track.patch_at(pos.x, pos.z) != 0):
-		# a spot from about two seconds ago, so you do not come back on the edge you fell off
-		var s: Array = safe[maxi(safe.size() - 4, 0)] if not safe.is_empty() else [pos, yaw]
+		# a spot from about two seconds ago, so you do not come back on the edge you fell off;
+		# with no such spot, the nearest gentle ground
+		var s: Array = safe[maxi(safe.size() - 4, 0)] if not safe.is_empty() else _sane_spot(pos)
+		if track.slope(s[0].x, s[0].z) > 0.3 or _blocked(s[0]): s = _sane_spot(s[0])
 		place_free(s[0], s[1])
+		safe.append(s)
 		return
 	var back := idx
 	# restart before an obstacle, never on top of one
@@ -180,9 +215,23 @@ func crash(reason: String) -> void:
 	pitch_rate = clampf(pitch_rate + (3.0 if pitch_rate >= 0 else -3.0), -7, 7)
 	crashed.emit(reason)
 
-## Only in the air, and only when the rider is back on the bike.
+## Seconds until the wheels meet the ground ahead, on the current flight path.
+func air_left() -> float:
+	var t := 0.0
+	for i in 150:
+		t += 1.0 / 30.0
+		var hy := pos.y + vel.y * t - 0.5 * G * t * t
+		if hy <= track.height(pos.x + vel.x * t, pos.z + vel.z * t) + 0.85: return t
+	return 5.0
+
+## Only in the air, only when the rider is back on the bike, and only when the trick fits in the
+## flight that is left: a short flight gets a shorter pose, a very short one gets nothing.
 func start_trick(name: String) -> bool:
 	if grounded() or is_crashed or trick != "" or not TRICKS.has(name) or air_time < 0.1: return false
+	var left := air_left() - 0.12
+	var dur: float = TRICKS[name][1]
+	if left < 0.6: return false
+	trick_dur = minf(dur, left)
 	trick = name
 	trick_t = 0.0
 	trick_started.emit(name)
@@ -191,7 +240,7 @@ func start_trick(name: String) -> bool:
 func _trick_step() -> void:
 	if trick == "": return
 	trick_t += DT
-	var dur: float = TRICKS[trick][1]
+	var dur := trick_dur
 	if trick_t < TRICK_OUT: trick_amount = trick_t / TRICK_OUT
 	elif trick_t < dur - TRICK_BACK: trick_amount = 1.0
 	elif trick_t < dur: trick_amount = (dur - trick_t) / TRICK_BACK
@@ -210,7 +259,8 @@ func _score_jump(q: float, flips: int, air: float) -> void:
 	if flips > 0:
 		total += 500 * flips
 		labels.append(("Backflip" if last_turned > 0 else "Frontflip") + ("" if flips == 1 else " x%d" % flips))
-	if max_whip > 0.5 and air > 0.6:
+	# a whip only counts when the rider threw it and straightened it: the assist may not do the work
+	if max_whip > 0.7 and whip_entry < 0.35 and air > 0.6:
 		total += 150
 		labels.append("Whip")
 	if total <= 0.0: return
@@ -317,6 +367,8 @@ func step() -> void:
 		pop_done = false
 		air_tricks.clear()
 		max_whip = 0.0
+		whip_entry = 1.0
+		in_assist = false
 	else:
 		air_time += DT
 		slip = 0
@@ -334,6 +386,9 @@ func step() -> void:
 		var whip_to := steer_s * 1.05
 		var whip_rate := 3.2 if absf(steer_s) > 0.1 else 6.5
 		if vel.y < 0.0 and pos.y - track.height(pos.x, pos.z) - 0.9 < -vel.y * 0.4:
+			if not in_assist:
+				in_assist = true
+				whip_entry = absf(whip)
 			whip_to *= 1.0 - assist   # assist straightens the bike just before touchdown
 			whip_rate = lerpf(whip_rate, 9.0, assist)
 		whip = lerpf(whip, whip_to, 1.0 - exp(-DT * whip_rate))
@@ -396,7 +451,8 @@ func _land(n: Vector3, fw: Vector3) -> bool:
 	var flips := int(round(absf(turned) / TAU)) if absf(turned) > 4.5 else 0
 	last_turned = turned
 	pitch = slope + diff
-	if trick != "" and trick_amount > 0.35: crash("te laat terug van de " + trick); return true
+	# a pose that is still going out snaps back; one that is out, or on its way back, is a fall
+	if trick != "" and trick_amount > 0.35 and trick_t >= TRICK_OUT: crash("te laat terug van de " + trick); return true
 	trick = ""
 	trick_amount = 0.0
 	if diff < -0.75: crash("neus in de grond"); return true
@@ -469,15 +525,19 @@ func _progress() -> void:
 		return
 	if track.has_world:
 		var on_patch := track.patch_at(pos.x, pos.z) == 0
-		if free_mode and on_patch and track.dist2_to(track.nearest(pos), pos) < 10.0 * 10.0:
-			# back on the track: pick the lap up from here, no credit for the detour
-			free_mode = false
-			idx = track.nearest(pos)
-			lap_valid = false
-			progress = lap * track.count() * track.spacing
+		if free_mode and on_patch:
+			off_steps += 1
+			if off_steps % 12 == 0 and track.dist2_to(track.nearest(pos), pos) < 10.0 * 10.0:
+				# back on the track: pick the lap up from here, no credit for the detour
+				free_mode = false
+				idx = track.nearest(pos)
+				lap_valid = false
+				lap_time = 0.0
+				progress = lap * track.count() * track.spacing
 		elif not free_mode and not on_patch:
 			free_mode = true
 			lap_valid = false
+			lap_time = 0.0
 		if free_mode: return
 	var n := track.count()
 	# Follow the leg we are on, even when running wide. Only when really away from it does

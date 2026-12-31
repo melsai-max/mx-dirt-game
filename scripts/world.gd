@@ -14,7 +14,7 @@ const BUILD_BUDGET_USEC := 2500
 const CHUNK := 40            # fine-patch chunk, in cells
 const LOD_DIST := 45.0       # fine-patch chunk swaps to its 2 m twin beyond this
 const FAR_TILE := 256.0      # far tiles are 2 x 2 mid tiles; they overlap the mid ones between FAR_FROM and MID_DIST
-const FAR_FROM := 640.0
+const FAR_FROM := 560.0      # far tiles come in well before the mid ones go: their centres differ
 const GRASS_CELL := 32.0
 
 var track: TrackData
@@ -31,6 +31,7 @@ var max_build_usec := 0
 var tiles_built := 0
 var tile_lo: int
 var tile_hi: int
+var _cut_idx := {}           # near-tile key -> index buffer with the patch cut out, built at load
 var focus := Vector3.ZERO
 
 func build(t: TrackData) -> void:
@@ -43,6 +44,7 @@ func build(t: TrackData) -> void:
 	if t.has_world:
 		tile_lo = 0
 		tile_hi = int(ceil(t.world_size() / TILE)) - 1
+		_precompute_cuts()
 		for iz in range(tile_lo, tile_hi + 1):
 			for ix in range(tile_lo, tile_hi + 1):
 				var k := Vector2i(ix, iz)
@@ -183,7 +185,7 @@ func _patch_chunk(hs: PackedFloat32Array, ms: PackedFloat32Array, nr: PackedInt3
 				if n >= 0:
 					if not dirs.has(n): dirs[n] = track.dir_at(n)
 					dir = dirs[n]
-			cols.append(Color(ms[k], clampf(0.4 + (4.0 * y - l - r - u - d) * 2.2, 0.0, 1.0), dir.x * 0.5 + 0.5, dir.z * 0.5 + 0.5))
+			cols.append(Color(ms[k], clampf(0.45 + (4.0 * y - l - r - u - d) * 2.2, 0.0, 1.0), dir.x * 0.5 + 0.5, dir.z * 0.5 + 0.5))
 			uv2.append(Vector2(ac[k], n * track.spacing) if n >= 0 else Vector2.ZERO)
 	var key := Vector2i(w / step + 1, h / step + 1)
 	if not cache.has(key): cache[key] = _grid_indices(key.x, key.y)
@@ -222,8 +224,47 @@ func _job_start(k: Vector2i, step: int, span := 1) -> Dictionary:
 	var j0 := k.y * cells
 	var i1 := mini(i0 + cells * span, t.wnx - 1)
 	var j1 := mini(j0 + cells * span, t.wnz - 1)
-	return {"key": k, "step": step, "i0": i0, "j0": j0, "i1": i1, "j1": j1, "j": j0,
+	return {"key": k, "step": step, "i0": i0, "j0": j0, "i1": i1, "j1": j1, "j": j0, "ymin": INF, "ymax": -INF, "rows_done": false,
 		"verts": PackedVector3Array(), "norms": PackedVector3Array(), "cols": PackedColorArray(), "uv2": PackedVector2Array()}
+
+## The footprint box of a tile, the same for every level of detail of that tile, so Godot's
+## range test (distance to the box centre) switches them at one and the same moment.
+func _footprint(jb: Dictionary) -> AABB:
+	var t := track
+	var x0: float = t.worigin.x + jb.i0 * t.wcell
+	var z0: float = t.worigin.y + jb.j0 * t.wcell
+	var x1: float = t.worigin.x + jb.i1 * t.wcell
+	var z1: float = t.worigin.y + jb.j1 * t.wcell
+	return AABB(Vector3(x0, jb.ymin, z0), Vector3(x1 - x0, maxf(jb.ymax - jb.ymin, 1.0), z1 - z0))
+
+## Index buffers for the near tiles that touch a patch, so a tile never pays for that mid-ride.
+func _precompute_cuts() -> void:
+	var t := track
+	var cells := int(TILE / t.wcell)
+	for iz in range(tile_lo, tile_hi + 1):
+		for ix in range(tile_lo, tile_hi + 1):
+			var jb := _job_start(Vector2i(ix, iz), 1)
+			var x0: float = t.worigin.x + jb.i0 * t.wcell
+			var z0: float = t.worigin.y + jb.j0 * t.wcell
+			if not _touches_patch(x0, z0, t.worigin.x + jb.i1 * t.wcell, t.worigin.y + jb.j1 * t.wcell): continue
+			_cut_idx[Vector2i(ix, iz)] = _cut_indices(jb)
+
+func _cut_indices(jb: Dictionary) -> PackedInt32Array:
+	var t := track
+	var s: int = jb.step
+	var cw: int = (jb.i1 - jb.i0) / s + 1
+	var ch: int = (jb.j1 - jb.j0) / s + 1
+	var x0: float = t.worigin.x + jb.i0 * t.wcell
+	var z0: float = t.worigin.y + jb.j0 * t.wcell
+	var idx := PackedInt32Array()
+	for j in ch - 1:
+		for i in cw - 1:
+			var qx: float = x0 + i * s * t.wcell
+			var qz: float = z0 + j * s * t.wcell
+			if _cut(qx, qz, qx + s * t.wcell, qz + s * t.wcell): continue
+			var a := j * cw + i
+			idx.append_array([a, a + 1, a + cw, a + 1, a + cw + 1, a + cw])
+	return idx + _shape(cw, ch).skirt
 
 ## Append rows of vertices until the budget is spent. Returns true when the grid is complete.
 func _job_rows(jb: Dictionary, budget_usec: int) -> bool:
@@ -244,6 +285,8 @@ func _job_rows(jb: Dictionary, budget_usec: int) -> bool:
 			var u := hs[jm + i]
 			var d := hs[jp + i]
 			jb.verts.append(Vector3(t.worigin.x + i * t.wcell, y, t.worigin.y + j * t.wcell))
+			if y < jb.ymin: jb.ymin = y
+			if y > jb.ymax: jb.ymax = y
 			jb.norms.append(Vector3(l - r, 2.0 * t.wcell * s, u - d).normalized())
 			jb.cols.append(Color(0.0, clampf(0.45 + (4.0 * y - l - r - u - d) * 0.4 / s, 0.0, 1.0), 0.5, 0.5))
 		jb.j += s
@@ -284,16 +327,10 @@ func _job_finish(jb: Dictionary) -> MeshInstance3D:
 	var x1: float = t.worigin.x + jb.i1 * t.wcell
 	var z1: float = t.worigin.y + jb.j1 * t.wcell
 	var idx: PackedInt32Array
-	if _touches_patch(x0, z0, x1, z1):
-		idx = PackedInt32Array()
-		for j in ch - 1:
-			for i in cw - 1:
-				var qx: float = x0 + i * s * t.wcell
-				var qz: float = z0 + j * s * t.wcell
-				if _cut(qx, qz, qx + s * t.wcell, qz + s * t.wcell): continue
-				var a := j * cw + i
-				idx.append_array([a, a + 1, a + cw, a + 1, a + cw + 1, a + cw])
-		idx += shape.skirt
+	if s == 1 and _cut_idx.has(jb.key):
+		idx = _cut_idx[jb.key]
+	elif _touches_patch(x0, z0, x1, z1):
+		idx = _cut_indices(jb)
 	else:
 		idx = shape.full
 	# skirt: the border dropped by a few metres hides cracks against the neighbouring level of detail
@@ -317,7 +354,9 @@ func _job_finish(jb: Dictionary) -> MeshInstance3D:
 	arr[Mesh.ARRAY_TEX_UV2] = uv2
 	arr[Mesh.ARRAY_INDEX] = idx
 	tiles_built += 1
-	return _mesh_node(arr, ground_mat)
+	var mi := _mesh_node(arr, ground_mat)
+	mi.custom_aabb = _footprint(jb)
+	return mi
 
 func _tile_sync(k: Vector2i, step: int, span := 1) -> MeshInstance3D:
 	var jb := _job_start(k, step, span)
@@ -359,17 +398,20 @@ func update(p: Vector3) -> void:
 					best = k
 		if best.x == -99: return
 		job = _job_start(best, 1)
-	if _job_rows(job, BUILD_BUDGET_USEC):
+	# the rows are built within the budget; the mesh itself goes in the frame after
+	if job.rows_done:
 		var mi := _job_finish(job)
 		mi.visibility_range_end = NEAR_DIST
 		near_tiles[job.key] = mi
 		mid_tiles[job.key].visibility_range_begin = NEAR_DIST
 		job = {}
+	elif _job_rows(job, BUILD_BUDGET_USEC):
+		job.rows_done = true
 	max_build_usec = maxi(max_build_usec, Time.get_ticks_usec() - t0)
 
 ## For tests and the loading step: build every near tile around p now.
 func stream_now(p: Vector3) -> void:
-	for i in 40:
+	for i in 80:
 		update(p)
 		if job.is_empty() and near_tiles.has(tile_of(p)):
 			var missing := false

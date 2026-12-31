@@ -15,7 +15,8 @@ duinen, een canyon, mesa's, een berg met klimweg en een FMX-park, plus stunts me
 
 ## Besturing
 - Links schuiven = sturen; rechts GAS en REM; op GAS omhoog/omlaag vegen = gewicht (preload, flips).
-- In de lucht: op GAS naar rechts vegen = Superman, naar links = Heelclicker, tikken = No-hander.
+- In de lucht: snel op GAS naar rechts vegen = Superman, naar links = Heelclicker, dubbeltikken = No-hander.
+  Een truc start alleen als hij nog in de resterende lucht past; een korte sprong krijgt een kortere pose.
   Gamepad: X, Y, LB, RB (Nac-nac), L3 (Can-can). Toetsen 1–5.
 - Pauze → **Ga naar**: Baan, FMX-park, Duinen, Canyon, Berg.
 

@@ -190,8 +190,8 @@ func surface(x: float, z: float) -> Vector2:
 		if sl > 0.55: soft = Vector2(1.0, 0.05)
 		elif y > 60.0: soft = Vector2(0.95, 0.08)
 		elif Vector2(x, z).length() > 200.0: soft = Vector2(0.85, 0.14)
-		# loose scree: nothing to push against past 35 degrees
-		soft.x *= 1.0 - smoothstep(0.55, 0.78, sl)
+	# loose ground: nothing to push against past 35 degrees, on the track too
+	soft.x *= 1.0 - smoothstep(0.55, 0.78, slope(x, z))
 	return soft.lerp(Vector2(1.0, 0.03), m)
 
 ## Slope angle in radians at (x, z).

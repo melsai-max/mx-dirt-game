@@ -69,8 +69,10 @@ func _ready() -> void:
 
 func _new_ride() -> void:
 	var a := bike.assist if bike else 0.6
+	var kept := bike.score if bike else 0
 	bike = BikeSim.new(track, track.count() - 16)
 	bike.assist = a
+	bike.score = kept
 	seen_lap = 0
 	bike.landed.connect(_on_landed)
 	bike.crashed.connect(func(r):
@@ -236,7 +238,7 @@ func _hints() -> void:
 		hud.hint_l.text = "In de lucht: omlaag is neus omhoog, omhoog is neus omlaag"
 	elif hint_step == 2 and bike.time > 36.0:
 		hint_step = 3
-		hud.hint_l.text = "Trucs in de lucht: veeg op GAS naar rechts (Superman) of links (Heelclicker), tik voor No-hander"
+		hud.hint_l.text = "Trucs in de lucht: veeg snel op GAS naar rechts (Superman) of links (Heelclicker), dubbeltik voor No-hander"
 	elif hint_step == 3 and bike.time > 52.0:
 		hint_step = 4
 		hud.hint_l.text = ""

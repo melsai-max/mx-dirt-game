@@ -12,6 +12,10 @@ const STEER_RANGE := 95.0
 const LEAN_RANGE := 92.0
 const LEAN_DEAD := 0.3
 const SWIPE := 55.0
+const SWIPE_WINDOW := 0.16   # seconds of game time
+const SETTLE := 0.12
+var clock := 0.0             # game time: gestures are judged on frames, not on the wall clock
+var last_tap := -10.0
 const GAS_R := 92.0
 const BRAKE_R := 66.0
 
@@ -53,13 +57,15 @@ func _input(e: InputEvent) -> void:
 				if left_id < 0:
 					left_id = e.index; left_at = p; left_now = p
 			else:
-				rights[e.index] = {"at": p, "now": p, "kind": _kind(p), "t": Time.get_ticks_msec(), "moved": 0.0, "swiped": false}
+				rights[e.index] = {"at": p, "now": p, "kind": _kind(p), "t": clock, "moved": 0.0, "swiped": false, "hist": [], "switched": false}
 		else:
 			if e.index == left_id: left_id = -1
 			if rights.has(e.index):
 				var r: Dictionary = rights[e.index]
-				# a quick tap on the gas: no-hander
-				if r.kind == "gas" and Time.get_ticks_msec() - r.t < 220 and r.moved < 15.0: trick.emit("nohander")
+				# two quick taps on the gas: no-hander (a single tap is a throttle blip)
+				if r.kind == "gas" and clock - r.t < 0.22 and r.moved < 15.0 and not r.switched:
+					if clock - last_tap < 0.38: trick.emit("nohander"); last_tap = -10.0
+					else: last_tap = clock
 				rights.erase(e.index)
 	elif e is InputEventScreenDrag:
 		var p: Vector2 = get_global_transform_with_canvas().affine_inverse() * e.position
@@ -72,18 +78,28 @@ func _input(e: InputEvent) -> void:
 			var r: Dictionary = rights[e.index]
 			r.now = p
 			r.moved = maxf(r.moved, p.distance_to(r.at))
-			# a sideways swipe is a trick; it re-arms once the thumb is back near where it started
-			var dx: float = p.x - r.at.x
-			if not r.swiped and absf(dx) > SWIPE and absf(dx) > 1.5 * absf(p.y - r.at.y):
-				r.swiped = true
-				trick.emit("superman" if dx > 0.0 else "heelclicker")
-			elif r.swiped and absf(dx) < 20.0:
-				r.swiped = false
+			var now := clock
+			# sliding onto the other pedal switches to it; that slide is never a trick
+			if r.kind != "brake" and p.distance_to(brake_pos()) < BRAKE_R:
+				r.kind = "brake"; r.at = p; r.switched = true; r.hist = []
+			elif r.kind != "gas" and p.distance_to(gas_pos()) < GAS_R:
+				r.kind = "gas"; r.at = p; r.switched = true; r.hist = []
+			# a sideways flick of the gas thumb is a trick: judged on the last 160 ms, not on where the
+			# thumb first landed, so a drifting or settling thumb never fires one
+			var h: Array = r.hist
+			h.append([now, p])
+			# only the last 160 ms count, and nothing from before the thumb had settled
+			while h.size() > 1 and (now - h[0][0] > SWIPE_WINDOW or h[0][0] < r.t + SETTLE): h.pop_front()
+			var dx: float = p.x - h[0][1].x
+			var dy: float = p.y - h[0][1].y
+			if r.kind == "gas" and now - r.t > SETTLE:
+				if not r.swiped and absf(dx) > SWIPE and absf(dx) > 1.5 * absf(dy):
+					r.swiped = true
+					trick.emit("superman" if dx > 0.0 else "heelclicker")
+				elif r.swiped and absf(dx) < 12.0:
+					r.swiped = false
 			var d: float = p.y - r.at.y
 			if absf(d) > LEAN_RANGE: r.at.y = p.y - signf(d) * LEAN_RANGE
-			# sliding onto the other pedal switches to it
-			if r.kind != "brake" and p.distance_to(brake_pos()) < BRAKE_R: r.kind = "brake"; r.at = p
-			elif r.kind != "gas" and p.distance_to(gas_pos()) < GAS_R: r.kind = "gas"; r.at = p
 
 func _kind(p: Vector2) -> String:
 	var g := p.distance_to(gas_pos())
@@ -93,6 +109,7 @@ func _kind(p: Vector2) -> String:
 	return "lean"
 
 func _process(dt: float) -> void:
+	clock += dt
 	steer = 0; throttle = 0; brake = 0; lean = 0
 	if active:
 		if left_id >= 0:
@@ -106,6 +123,7 @@ func _process(dt: float) -> void:
 			if absf(l) > absf(lean): lean = l
 			# a resting thumb drifts: let its zero point follow slowly
 			if absf(y) < LEAN_DEAD: r.at.y = move_toward(r.at.y, r.now.y, dt * 30.0)
+			r.at.x = move_toward(r.at.x, r.now.x, dt * 30.0)
 		if brake > 0.0: throttle = 0.0
 		_pad()
 	queue_redraw()

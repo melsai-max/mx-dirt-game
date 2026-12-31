@@ -46,8 +46,12 @@ func _init() -> void:
 	m.bike.pos.y += 6.0
 	m.bike.vel.y = 4.0
 	for i in 30: m.bike.step()
-	drag(1, c.gas_pos() + Vector2(70, 26))
-	await frames(2)
+	await frames(12)
+	# a real swipe spans a few frames (Godot merges drags that land in one frame)
+	for k in 3:
+		drag(1, c.gas_pos() + Vector2(k * 35.0, 26))
+		await frames(1)
+	await frames(1)
 	bar("veeg-rechts-superman", m.bike.trick == "superman", "truc '%s', lucht %.2f" % [m.bike.trick, m.bike.air_time])
 	bar("veeg-houdt-gas", c.throttle == 1.0)
 	touch(1, c.gas_pos(), false)
@@ -56,6 +60,42 @@ func _init() -> void:
 	touch(5, c.gas_pos(), false)
 	await frames(2)
 	bar("tik-no-hander-wacht", m.bike.trick == "superman", "een tik tijdens een truc start niets")
+	# a settling or drifting thumb never fires a trick; a double tap in clean air is a no-hander
+	m.bike.trick = ""; m.bike.trick_amount = 0.0; m.bike.air_tricks.clear()
+	m.bike.pos.y += 9.0; m.bike.vel.y = 5.0
+	for i in 30: m.bike.step()
+	touch(6, c.gas_pos() + Vector2(60, 0), true)
+	for k in 7:
+		drag(6, c.gas_pos() + Vector2(60 - k * 10, 0))
+		await frames(1)
+	bar("zettende-duim-geen-truc", m.bike.trick == "", "truc '%s'" % m.bike.trick)
+	for k in 40:
+		drag(6, c.gas_pos() + Vector2(k * 1.6, sin(k * 0.7) * 3.0))
+		await frames(1)
+	bar("driftende-duim-geen-truc", m.bike.trick == "", "truc '%s'" % m.bike.trick)
+	for k in 3:
+		drag(6, c.gas_pos() + Vector2(64 + k * 38.0, 2))
+		await frames(1)
+	await frames(1)
+	bar("snelle-veeg-wel", m.bike.trick == "superman", "truc '%s'" % m.bike.trick)
+	touch(6, c.gas_pos(), false)
+	m.bike.trick = ""; m.bike.trick_amount = 0.0; m.bike.air_tricks.clear()
+	m.bike.pos.y += 9.0; m.bike.vel.y = 5.0
+	for i in 30: m.bike.step()
+	touch(7, c.gas_pos(), true); touch(7, c.gas_pos(), false)
+	await frames(6)
+	bar("enkele-tik-geen-truc", m.bike.trick == "", "truc '%s'" % m.bike.trick)
+	touch(7, c.gas_pos(), true); touch(7, c.gas_pos(), false)
+	await frames(2)
+	bar("dubbeltik-no-hander", m.bike.trick == "nohander", "truc '%s'" % m.bike.trick)
+	# streaming: a kilometre of riding keeps the near tiles bounded
+	for k in 40:
+		m.bike.place_free(Vector3(-500 + k * 25.0, 0, 300), PI / 2)
+		for q in 4: m.world.update(m.bike.pos)
+	var far := 0
+	for key in m.world.near_tiles:
+		if m.world._tile_dist(key, m.bike.pos) > m.world.NEAR_KEEP: far += 1
+	bar("tegels-opgeruimd", m.world.near_tiles.size() <= 25 and far == 0, "%d nabije tegels, %d te ver, max %d us per beeld" % [m.world.near_tiles.size(), far, m.world.max_build_usec])
 	touch(0, Vector2(330, 560), false)
 	await frames(3)
 	bar("loslaten", c.throttle == 0.0 and c.steer == 0.0 and c.lean == 0.0)

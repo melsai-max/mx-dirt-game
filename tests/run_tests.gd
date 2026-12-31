@@ -12,7 +12,7 @@ func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("only="): only = a.substr(5)
-	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz", "tricks"]:
+	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz", "tricks", "honesty"]:
 		if only == "" or only == m: call("t_" + m)
 	print("%d failed" % fails)
 	quit(fails)
@@ -475,7 +475,15 @@ func t_tricks() -> void:
 	var r := _flight(0.2, "superman")
 	bar("truc-compleet", r[2] == "" and r[0] >= 300 and "Superman" in r[1], "%d punten, '%s', val '%s'" % [r[0], r[1], r[2]])
 	r = _flight(1.1, "heelclicker")
-	bar("truc-te-laat", r[2].begins_with("te laat") and r[0] == 0, "val '%s', %d punten" % [r[2], r[0]])
+	bar("truc-past-niet-geweigerd", r[2] == "" and r[0] == 0 and r[3].air_tricks.is_empty(), "val '%s', %d punten, trucs %s" % [r[2], r[0], r[3].air_tricks])
+	# the landing check itself: a pose that is halfway back when the wheels touch is a fall
+	var late := BikeSim.new(TrackData.make_flat())
+	late.pos.y = 1.2; late.vel = Vector3(0, -2.0, -14); late.air_time = 1.0
+	late.trick = "superman"; late.trick_dur = 1.0; late.trick_t = 0.72; late.trick_amount = 0.93
+	var why := [""]
+	late.crashed.connect(func(w): why[0] = w)
+	ride(late, 1)
+	bar("truc-te-laat", why[0].begins_with("te laat"), "val '%s'" % why[0])
 	r = _flight(0.15, "superman", 13.0, "nohander")
 	bar("truc-combo", r[2] == "" and "x1.25" in r[1] and r[0] > 450, "%d punten, '%s'" % [r[0], r[1]])
 	var b := BikeSim.new(TrackData.make_flat())
@@ -488,3 +496,32 @@ func t_tricks() -> void:
 		b.step()
 	bar("flip-telt", got[0] >= 350 and "Backflip" in got[1], "%d punten, '%s'" % [got[0], got[1]])
 	bar("score-opgeteld", b.score == got[0], "sim-score %d" % b.score)
+
+func t_honesty() -> void:
+	# loose ground: a 40 degree slope cannot be climbed from a standstill
+	var b := BikeSim.new(TrackData.make_flat(0.85))
+	b.throttle = 1.0
+	ride(b, 10)
+	bar("steile-helling-geen-grip", b.pos.z > -25.0, "kwam %.0f m ver op 40 graden in 10 s (<25)" % -b.pos.z)
+	# a fall on a cliff face respawns on gentle ground, away from the face
+	var t := TrackData.load_baked()
+	var steep := Vector3.ZERO
+	for r in range(60, 140, 2):
+		var p := Vector3(-450 + r, 0, -150)
+		if t.slope(p.x, p.z) > 0.7: steep = p; break
+	var c := BikeSim.new(t)
+	c.place_free(steep, 0.0)
+	c.crash("test")
+	ride(c, 2.0)
+	var sl := t.slope(c.pos.x, c.pos.z)
+	bar("klif-respawn", steep != Vector3.ZERO and sl < 0.3 and not c.is_crashed, "van %.0f graden naar %.0f graden, %.0f m verderop" % [rad_to_deg(t.slope(steep.x, steep.z)), rad_to_deg(sl), Vector2(c.pos.x - steep.x, c.pos.z - steep.z).length()])
+	# whips: held into the landing and straightened by the assist, no points; thrown and taken back, points
+	for mode in [["vast", 9.0, false], ["losgelaten", 0.6, true]]:
+		var w := BikeSim.new(TrackData.make_flat())
+		w.pos.y = 1.0; w.vel = Vector3(0, 11.0, -14); w.contact = [true, true]
+		var got := [0, ""]
+		w.scored.connect(func(p, l): got[0] += p; got[1] = l)
+		for i in 120 * 4:
+			w.steer = 1.0 if w.air_time < mode[1] else 0.0
+			w.step()
+		bar("whip-" + mode[0], ("Whip" in got[1]) == mode[2] and not w.is_crashed, "%d punten '%s'" % [got[0], got[1]])

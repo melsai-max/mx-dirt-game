@@ -54,6 +54,17 @@ Fps op de telefoon blijft onbekend tot er iemand rijdt; daarom staat de stand in
 De tekenlast ligt hoger dan op de kale baan (versie 0.3: 250k). Op de telefoon onbekend; de stand Beeld
 en de tegelafstanden (`World.NEAR_DIST`, `MID_DIST`) zijn de knoppen om aan te draaien.
 
+## Keuring 2: acht bevindingen (versie 0.4.1)
+Opgelost: gewone duimbewegingen op GAS startten trucs (nu snelheid over 160 ms speltijd, alleen de
+gasduim, na een instelperiode; no-hander is een dubbeltik); een truc die niet meer paste in de lucht
+werd gestart en eindigde in een val (nu geschat op de vlucht, korter of geweigerd); vrije respawn kon
+op een klif of in een rots terugzetten (nu zoekt hij vlakke grond binnen 40 m en kijkt bergaf);
+LOD-wissel liet een gat van een tegel (gelijke AABB per voetafdruk); streaming-piek 9–13 ms (nu
+≤ 3,2 ms: mesh in het volgende beeld, uitsnedes vooraf berekend); whips waren gratis punten (nu alleen
+als de rijder zelf rechttrekt); teleport hield een truc vast en Baan wiste de score; vijf mutaties
+overleefden de suite (nu eisen voor steile grip, klif-respawn, te korte truc, late landing, whips,
+dubbeltik en tegelopruiming).
+
 ## Open
 - Preload geeft hoogte, maar nauwelijks een snellere ronde (gemeten door de criticus voor de reparaties).
 - Zachte blokken remmen, maar bewegen niet als je ze raakt.
