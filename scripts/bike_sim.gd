@@ -8,6 +8,13 @@ signal landed(air_time: float, quality: float, flips: int)
 signal crashed(reason: String)
 signal popped(power: float)
 signal lap_voided
+signal scored(points: int, label: String)
+signal trick_started(name: String)
+
+## Tricks: name -> [points, seconds]. The rider needs the whole duration to get back on.
+const TRICKS := {"superman": [300, 1.0], "heelclicker": [350, 1.1], "nohander": [200, 0.8], "nacnac": [300, 1.0], "cancan": [320, 1.0]}
+const TRICK_OUT := 0.25
+const TRICK_BACK := 0.3
 
 const DT := 1.0 / 120.0
 const G := 12.5
@@ -76,6 +83,13 @@ var off_steps := 0
 var safe: Array = []        # recent upright spots on the ground: [pos, yaw]
 var safe_t := 0.0
 var free_mode := false      # true when riding away from the track: no laps, respawn in place
+var trick := ""
+var trick_t := 0.0
+var trick_amount := 0.0     # 0 = on the bike, 1 = full pose; visuals blend on this
+var air_tricks: Array = []
+var max_whip := 0.0
+var last_turned := 0.0
+var score := 0
 var time := 0.0
 
 func _init(t: TrackData, start_idx := 0) -> void:
@@ -160,9 +174,52 @@ func respawn() -> void:
 func crash(reason: String) -> void:
 	if is_crashed: return
 	is_crashed = true
+	trick = ""
+	trick_amount = 0.0
 	crash_t = 0
 	pitch_rate = clampf(pitch_rate + (3.0 if pitch_rate >= 0 else -3.0), -7, 7)
 	crashed.emit(reason)
+
+## Only in the air, and only when the rider is back on the bike.
+func start_trick(name: String) -> bool:
+	if grounded() or is_crashed or trick != "" or not TRICKS.has(name) or air_time < 0.1: return false
+	trick = name
+	trick_t = 0.0
+	trick_started.emit(name)
+	return true
+
+func _trick_step() -> void:
+	if trick == "": return
+	trick_t += DT
+	var dur: float = TRICKS[trick][1]
+	if trick_t < TRICK_OUT: trick_amount = trick_t / TRICK_OUT
+	elif trick_t < dur - TRICK_BACK: trick_amount = 1.0
+	elif trick_t < dur: trick_amount = (dur - trick_t) / TRICK_BACK
+	else:
+		trick_amount = 0.0
+		air_tricks.append(trick)
+		trick = ""
+
+## Points for one jump, after a clean landing.
+func _score_jump(q: float, flips: int, air: float) -> void:
+	var total := 0.0
+	var labels := []
+	for t in air_tricks:
+		total += TRICKS[t][0]
+		labels.append(t.capitalize())
+	if flips > 0:
+		total += 500 * flips
+		labels.append(("Backflip" if last_turned > 0 else "Frontflip") + ("" if flips == 1 else " x%d" % flips))
+	if max_whip > 0.5 and air > 0.6:
+		total += 150
+		labels.append("Whip")
+	if total <= 0.0: return
+	var n := labels.size()
+	total += 60.0 * air
+	total *= (1.0 + 0.25 * (n - 1)) * (0.7 + 0.3 * q)
+	var pts := int(round(total / 10.0)) * 10
+	score += pts
+	scored.emit(pts, " + ".join(labels) + (" x%.2f" % (1.0 + 0.25 * (n - 1)) if n > 1 else ""))
 
 ## One 1/120 s step.
 func step() -> void:
@@ -258,6 +315,8 @@ func step() -> void:
 		air_time = 0.0
 		air_pitch0 = pitch
 		pop_done = false
+		air_tricks.clear()
+		max_whip = 0.0
 	else:
 		air_time += DT
 		slip = 0
@@ -280,6 +339,8 @@ func step() -> void:
 		whip = lerpf(whip, whip_to, 1.0 - exp(-DT * whip_rate))
 		roll = lerpf(roll, 0.0, 1.0 - exp(-DT * 4.0))
 		acc -= vel * 0.012
+		_trick_step()
+		max_whip = maxf(max_whip, absf(whip))
 	vel += acc * DT
 	pitch_rate = clampf(pitch_rate + torque / INERTIA * DT, -9.0, 9.0)
 	if g_now: pitch_rate *= exp(-DT * 2.5)
@@ -333,7 +394,11 @@ func _land(n: Vector3, fw: Vector3) -> bool:
 	var hit := -vel.dot(n)
 	var turned := pitch - air_pitch0
 	var flips := int(round(absf(turned) / TAU)) if absf(turned) > 4.5 else 0
+	last_turned = turned
 	pitch = slope + diff
+	if trick != "" and trick_amount > 0.35: crash("te laat terug van de " + trick); return true
+	trick = ""
+	trick_amount = 0.0
 	if diff < -0.75: crash("neus in de grond"); return true
 	if diff > 1.1: crash("te ver achterover"); return true
 	if absf(whip) > 0.8: crash("dwars geland"); return true
@@ -342,6 +407,7 @@ func _land(n: Vector3, fw: Vector3) -> bool:
 	vel *= lerpf(0.80, 1.0, clampf(q * 1.5, 0.0, 1.0))
 	vel += flat * 1.5 * smoothstep(0.7, 1.0, q)   # a clean landing carries speed
 	if air_time > 0.35: landed.emit(air_time, q, flips)
+	_score_jump(q, flips, air_time)
 	return false
 
 ## Suspension out of travel: the wheel stops at the ground, it never goes through.

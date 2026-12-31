@@ -9,6 +9,9 @@ func _init() -> void:
 	m.world.set_quality("hoog")
 	m.auto = Autopilot.new()
 	m.auto.use_preload = true
+	var trick := ""
+	for x in a.slice(2):
+		if x.begins_with("trick:"): trick = x.substr(6)
 	if a.size() > 2 and a[2].begins_with("goto:"):
 		m._goto(a[2].substr(5))
 		m.auto = null
@@ -20,18 +23,19 @@ func _init() -> void:
 			if m.auto: m.auto.drive(m.bike)
 			else: m.bike.throttle = 1.0
 			m.bike.step()
+			if trick != "" and m.bike.air_time > 0.12 and m.bike.trick == "" and m.bike.air_tricks.is_empty(): m.bike.start_trick(trick)
 		m.world.stream_now(m.bike.pos)
 		m._snap()
 		while m.bike.time < float(s): await process_frame
 		await process_frame
-		if a.size() > 2 and a[2] == "side":
+		if a.size() > 2 and "side" in a:
 			var c := Camera3D.new()
 			m.add_child(c)
 			c.fov = 40
 			m.set_process(false)
 			c.make_current()
 			var b: Basis = m.visual.global_basis
-			c.position = m.visual.position + b.x * 3.4 - b.z * 1.6 + Vector3(0, 0.6, 0)
+			c.position = m.visual.position + b.x * 4.2 - b.z * 1.2 + Vector3(0, 0.9, 0)
 			c.look_at(m.visual.position + Vector3(0, 0.05, 0))
 			m.visual.dust.visible = false
 			for i in 2: await process_frame

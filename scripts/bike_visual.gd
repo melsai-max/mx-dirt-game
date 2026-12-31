@@ -349,13 +349,25 @@ func pose(b: BikeSim, p: Vector3, yaw: float, pitch: float) -> void:
 	dust.emitting = b.contact[1] and not b.is_crashed and (b.throttle > 0.3 and b.speed() > 2.0 or absf(b.slip) > 2.5)
 	roost.emitting = b.contact[1] and not b.is_crashed and (b.throttle > 0.6 and b.speed() > 3.0 or b.wheelspin > 0.3)
 
+## Pose targets per trick, in bike space: feet, hands (absent = on the bars), hip and chest offsets.
+const POSES := {
+	"superman": {"footL": Vector3(-0.22, 0.25, 1.15), "footR": Vector3(0.22, 0.25, 1.15), "hip": Vector3(0, 0.35, 0.75), "chest": Vector3(0, 0.05, 0.1)},
+	"heelclicker": {"footL": Vector3(-0.08, 0.62, -0.72), "footR": Vector3(0.08, 0.62, -0.72), "hip": Vector3(0, 0.12, 0.25), "chest": Vector3(0, 0.1, 0.05)},
+	"nohander": {"handL": Vector3(-0.5, 0.95, 0.05), "handR": Vector3(0.5, 0.95, 0.05), "hip": Vector3(0, 0.08, 0.05), "chest": Vector3(0, 0.15, 0.25)},
+	"nacnac": {"footR": Vector3(-0.55, 0.15, 0.75), "hip": Vector3(0.1, 0.2, 0.3), "chest": Vector3(0.15, 0.05, 0.05)},
+	"cancan": {"footL": Vector3(0.5, 0.2, -0.05), "hip": Vector3(-0.1, 0.18, 0.1), "chest": Vector3(-0.1, 0.05, 0.0)},
+}
+
 func _pose_rider(b: BikeSim) -> void:
 	# standing in the air and over bumps, sitting in corners
 	var ln := b.lean_s
 	var sit := clampf(absf(b.roll) * 2.2, 0.0, 1.0) if b.grounded() else 0.0
 	var crouch: float = (float(b.comp[0]) + float(b.comp[1])) * 0.35 + b.charge * 0.12
+	var pose: Dictionary = POSES.get(b.trick, {})
+	var tk := b.trick_amount
 	var hip := Vector3(-b.roll * 0.12, lerpf(0.66, 0.52, sit) - crouch, 0.27 + ln * 0.26)
-	var chest := hip + Vector3(-b.roll * 0.10, 0.33 - absf(ln) * 0.05, -0.40 + ln * 0.07)
+	hip += (pose.get("hip", Vector3.ZERO) as Vector3) * tk
+	var chest: Vector3 = hip + Vector3(-b.roll * 0.10, 0.33 - absf(ln) * 0.05, -0.40 + ln * 0.07) + (pose.get("chest", Vector3.ZERO) as Vector3) * tk
 	var tdir := (chest - hip).normalized()
 	span(hips, hip - Vector3(0.09, 0, 0), hip + Vector3(0.09, 0, 0))
 	hips.basis = Basis(Vector3.BACK, PI / 2)
@@ -373,12 +385,14 @@ func _pose_rider(b: BikeSim) -> void:
 			var w := clampf((b.roll * s - 0.35) * 3.0, 0, 1)
 			foot = foot.lerp(Vector3(0.42 * s, -0.22, -0.42), w)
 			out = 0.9
+		if pose.has("foot" + k): foot = foot.lerp(pose["foot" + k] as Vector3, tk)
 		var kn := knee(h, foot, 0.44, 0.47, Vector3(out * s, 0.25, -1))
 		span(seg["thigh" + k], h, kn)
 		span(seg["shin" + k], kn, foot)
 		seg["knee" + k].position = kn
 		seg["boot" + k].position = foot + Vector3(0.01 * s, -0.04, -0.05)
 		var hand := steer_node.transform * Vector3(0.33 * s, 0.17, 0.10)
+		if pose.has("hand" + k): hand = hand.lerp(pose["hand" + k] as Vector3, tk)
 		var sh := chest + Vector3(0.18 * s, 0.03, 0)
 		var el := knee(sh, hand, 0.30, 0.30, Vector3(1.0 * s, 0.65, 0.1))
 		span(seg["uarm" + k], sh, el)

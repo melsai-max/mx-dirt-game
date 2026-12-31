@@ -10,6 +10,7 @@ var cam: Camera3D
 var hud: Hud
 var cfg := ConfigFile.new()
 var best := 0.0
+var best_score := 0
 var prev := [Vector3.ZERO, 0.0, 0.0]
 var cam_yaw := 0.0
 var cam_y := 0.0
@@ -44,12 +45,14 @@ func _ready() -> void:
 	_sound()
 	hud.controls.pause_pressed.connect(func(): set_paused(true))
 	hud.controls.reset_pressed.connect(func(): bike.respawn(); _snap())
+	hud.controls.trick.connect(func(n): bike.start_trick(n))
 	hud.resume.connect(func(): set_paused(false))
 	hud.restart.connect(func(): _new_ride(); set_paused(false))
 	hud.setting.connect(_on_setting)
 	hud.goto.connect(_goto)
 	cfg.load(SAVE)
 	best = cfg.get_value("track1", "best", 0.0)
+	best_score = cfg.get_value("score", "best", 0)
 	_new_ride()
 	world.stream_now(bike.pos)
 	var defaults := {"quality": "normaal", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
@@ -77,6 +80,13 @@ func _new_ride() -> void:
 		Input.vibrate_handheld(180))
 	bike.lap_voided.connect(func(): hud.say("Afgesneden: ronde telt niet", 2.2, Color(1, 0.55, 0.4)))
 	bike.popped.connect(func(_p): hud.say("Preload!", 0.8, Color(1, 0.85, 0.3)))
+	bike.scored.connect(func(pts, label):
+		hud.points(pts, label)
+		if bike.score > best_score:
+			best_score = bike.score
+			cfg.set_value("score", "best", best_score)
+			cfg.save(SAVE))
+	bike.trick_started.connect(func(n): hud.say(n.capitalize() + "!", 0.6, Color(1, 0.85, 0.3)))
 	_snap()
 
 func _snap() -> void:
@@ -182,6 +192,7 @@ func _process(dt: float) -> void:
 		world.update(bike.pos)
 	visual.dust.speed_scale = 0.0 if paused else 1.0
 	hud.refresh(bike, best, dt)
+	hud.score_l.text = "Punten %d   beste %d" % [bike.score, best_score]
 	_hints()
 
 func _camera(p: Vector3, dt: float) -> void:
@@ -225,4 +236,7 @@ func _hints() -> void:
 		hud.hint_l.text = "In de lucht: omlaag is neus omhoog, omhoog is neus omlaag"
 	elif hint_step == 2 and bike.time > 36.0:
 		hint_step = 3
+		hud.hint_l.text = "Trucs in de lucht: veeg op GAS naar rechts (Superman) of links (Heelclicker), tik voor No-hander"
+	elif hint_step == 3 and bike.time > 52.0:
+		hint_step = 4
 		hud.hint_l.text = ""

@@ -42,7 +42,20 @@ func _init() -> void:
 	drag(1, c.gas_pos() + Vector2(0, 26))
 	await frames(3)
 	bar("zakkende-duim-doet-niets", c.lean == 0.0)
+	# tricks: a swipe on the gas thumb while airborne
+	m.bike.pos.y += 6.0
+	m.bike.vel.y = 4.0
+	for i in 30: m.bike.step()
+	drag(1, c.gas_pos() + Vector2(70, 26))
+	await frames(2)
+	bar("veeg-rechts-superman", m.bike.trick == "superman", "truc '%s', lucht %.2f" % [m.bike.trick, m.bike.air_time])
+	bar("veeg-houdt-gas", c.throttle == 1.0)
 	touch(1, c.gas_pos(), false)
+	touch(5, c.gas_pos(), true)
+	await frames(2)
+	touch(5, c.gas_pos(), false)
+	await frames(2)
+	bar("tik-no-hander-wacht", m.bike.trick == "superman", "een tik tijdens een truc start niets")
 	touch(0, Vector2(330, 560), false)
 	await frames(3)
 	bar("loslaten", c.throttle == 0.0 and c.steer == 0.0 and c.lean == 0.0)

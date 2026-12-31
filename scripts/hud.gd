@@ -13,6 +13,9 @@ var info_l: Label
 var msg_l: Label
 var hint_l: Label
 var fps_l: Label
+var score_l: Label
+var pop_l: Label
+var pop_t := 0.0
 var panel: PanelContainer
 var msg_t := 0.0
 var frames := PackedFloat32Array()
@@ -39,6 +42,12 @@ func _ready() -> void:
 	hint_l = _label(24, HORIZONTAL_ALIGNMENT_CENTER)
 	hint_l.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	hint_l.offset_top = 24
+	score_l = _label(26, HORIZONTAL_ALIGNMENT_LEFT)
+	score_l.position = Vector2(42, 176)
+	pop_l = _label(40, HORIZONTAL_ALIGNMENT_CENTER)
+	pop_l.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	pop_l.offset_top = 200
+	pop_l.modulate = Color(1, 0.85, 0.3)
 	fps_l = _label(20, HORIZONTAL_ALIGNMENT_RIGHT)
 	fps_l.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	fps_l.offset_left = -360; fps_l.offset_right = -40; fps_l.offset_top = 88
@@ -153,7 +162,14 @@ func say(t: String, secs := 1.4, c := Color.WHITE) -> void:
 static func clock(t: float) -> String:
 	return "%d:%05.2f" % [int(t) / 60, fmod(t, 60.0)]
 
+func points(pts: int, label: String) -> void:
+	pop_l.text = "+%d  %s" % [pts, label]
+	pop_t = 2.2
+
 func refresh(b: BikeSim, best: float, dt: float) -> void:
+	pop_t -= dt
+	pop_l.visible = pop_t > 0
+	pop_l.self_modulate.a = clampf(pop_t * 2.0, 0, 1)
 	speed_l.text = "%d km/u" % roundi(b.speed() * 3.6)
 	if b.free_mode:
 		lap_l.text = "Freeride   hoogte %d m" % roundi(b.pos.y)

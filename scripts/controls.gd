@@ -6,10 +6,12 @@ extends Control
 
 signal pause_pressed
 signal reset_pressed
+signal trick(name: String)
 
 const STEER_RANGE := 95.0
 const LEAN_RANGE := 92.0
 const LEAN_DEAD := 0.3
+const SWIPE := 55.0
 const GAS_R := 92.0
 const BRAKE_R := 66.0
 
@@ -51,10 +53,14 @@ func _input(e: InputEvent) -> void:
 				if left_id < 0:
 					left_id = e.index; left_at = p; left_now = p
 			else:
-				rights[e.index] = {"at": p, "now": p, "kind": _kind(p)}
+				rights[e.index] = {"at": p, "now": p, "kind": _kind(p), "t": Time.get_ticks_msec(), "moved": 0.0, "swiped": false}
 		else:
 			if e.index == left_id: left_id = -1
-			rights.erase(e.index)
+			if rights.has(e.index):
+				var r: Dictionary = rights[e.index]
+				# a quick tap on the gas: no-hander
+				if r.kind == "gas" and Time.get_ticks_msec() - r.t < 220 and r.moved < 15.0: trick.emit("nohander")
+				rights.erase(e.index)
 	elif e is InputEventScreenDrag:
 		var p: Vector2 = get_global_transform_with_canvas().affine_inverse() * e.position
 		if e.index == left_id:
@@ -65,6 +71,14 @@ func _input(e: InputEvent) -> void:
 		if rights.has(e.index):
 			var r: Dictionary = rights[e.index]
 			r.now = p
+			r.moved = maxf(r.moved, p.distance_to(r.at))
+			# a sideways swipe is a trick; it re-arms once the thumb is back near where it started
+			var dx: float = p.x - r.at.x
+			if not r.swiped and absf(dx) > SWIPE and absf(dx) > 1.5 * absf(p.y - r.at.y):
+				r.swiped = true
+				trick.emit("superman" if dx > 0.0 else "heelclicker")
+			elif r.swiped and absf(dx) < 20.0:
+				r.swiped = false
 			var d: float = p.y - r.at.y
 			if absf(d) > LEAN_RANGE: r.at.y = p.y - signf(d) * LEAN_RANGE
 			# sliding onto the other pedal switches to it
@@ -117,10 +131,17 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not active or not e.is_pressed() or e.is_echo(): return
 	if e is InputEventJoypadButton:
 		if e.button_index == JOY_BUTTON_START: pause_pressed.emit()
-		if e.button_index == JOY_BUTTON_Y: reset_pressed.emit()
+		if e.button_index == JOY_BUTTON_BACK: reset_pressed.emit()
+		if e.button_index == JOY_BUTTON_X: trick.emit("superman")
+		if e.button_index == JOY_BUTTON_Y: trick.emit("heelclicker")
+		if e.button_index == JOY_BUTTON_LEFT_SHOULDER: trick.emit("nohander")
+		if e.button_index == JOY_BUTTON_RIGHT_SHOULDER: trick.emit("nacnac")
+		if e.button_index == JOY_BUTTON_LEFT_STICK: trick.emit("cancan")
 	elif e is InputEventKey:
 		if e.keycode == KEY_ESCAPE: pause_pressed.emit()
 		if e.keycode == KEY_R: reset_pressed.emit()
+		var keys := {KEY_1: "superman", KEY_2: "heelclicker", KEY_3: "nohander", KEY_4: "nacnac", KEY_5: "cancan"}
+		if keys.has(e.keycode): trick.emit(keys[e.keycode])
 
 func _txt(at: Vector2, s: String, sz: int, c := Color.WHITE) -> void:
 	var f := get_theme_default_font()

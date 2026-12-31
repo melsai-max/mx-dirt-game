@@ -12,7 +12,7 @@ func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("only="): only = a.substr(5)
-	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz"]:
+	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz", "tricks"]:
 		if only == "" or only == m: call("t_" + m)
 	print("%d failed" % fails)
 	quit(fails)
@@ -450,3 +450,41 @@ func t_worldfuzz() -> void:
 			if not b.is_crashed: worst = minf(worst, b.pos.y - t.height(b.pos.x, b.pos.z))
 		falls += b.respawns
 	bar("wereld-fuzz", worst > 0.25 and bad == 0, "laagste %.2f m boven de grond, %d ongeldige stappen, %d respawns op 6 plekken" % [worst, bad, falls])
+
+func _flight(secs_before_trick: float, name: String, vy := 9.0, second := "") -> Array:
+	var b := BikeSim.new(TrackData.make_flat())
+	b.pos.y = 1.0; b.vel = Vector3(0, vy, -14); b.air_time = 0.0
+	b.contact = [true, true]
+	var got := [0, "", ""]
+	b.scored.connect(func(p, l): got[0] += p; got[1] = l)
+	b.crashed.connect(func(r): got[2] = r)
+	var started := false
+	var started2 := false
+	for i in 120 * 4:
+		b.step()
+		if not started and b.air_time >= secs_before_trick:
+			started = b.start_trick(name)
+		if started and second != "" and not started2 and b.trick == "" and b.air_tricks.size() == 1:
+			started2 = b.start_trick(second)
+	return [got[0], got[1], got[2], b]
+
+func t_tricks() -> void:
+	var g := BikeSim.new(TrackData.make_flat())
+	ride(g, 1)
+	bar("truc-op-grond-niet", not g.start_trick("superman") and g.trick == "", "op de grond start geen truc")
+	var r := _flight(0.2, "superman")
+	bar("truc-compleet", r[2] == "" and r[0] >= 300 and "Superman" in r[1], "%d punten, '%s', val '%s'" % [r[0], r[1], r[2]])
+	r = _flight(1.1, "heelclicker")
+	bar("truc-te-laat", r[2].begins_with("te laat") and r[0] == 0, "val '%s', %d punten" % [r[2], r[0]])
+	r = _flight(0.15, "superman", 13.0, "nohander")
+	bar("truc-combo", r[2] == "" and "x1.25" in r[1] and r[0] > 450, "%d punten, '%s'" % [r[0], r[1]])
+	var b := BikeSim.new(TrackData.make_flat())
+	b.pos.y = 5; b.vel = Vector3(0, 10, -18); b.air_time = 0.5
+	var got := [0, ""]
+	b.scored.connect(func(p, l): got[0] += p; got[1] = l)
+	b.lean = 1
+	for i in 120 * 5:
+		if b.pitch > TAU - 1.7: b.lean = 0
+		b.step()
+	bar("flip-telt", got[0] >= 350 and "Backflip" in got[1], "%d punten, '%s'" % [got[0], got[1]])
+	bar("score-opgeteld", b.score == got[0], "sim-score %d" % b.score)
