@@ -12,7 +12,7 @@ func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("only="): only = a.substr(5)
-	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz", "tricks", "honesty"]:
+	for m in ["speed", "turn", "rest", "deterministic", "laps", "fuzz", "preload", "landings", "flip", "cut", "respawn", "wheelie", "slam", "suspension", "jumps", "sloppy", "wide", "trees", "seams", "freeride", "climb", "fmx", "canyon", "dunes", "worldfuzz", "tricks", "honesty", "big"]:
 		if only == "" or only == m: call("t_" + m)
 	print("%d failed" % fails)
 	quit(fails)
@@ -525,3 +525,57 @@ func t_honesty() -> void:
 			w.steer = 1.0 if w.air_time < mode[1] else 0.0
 			w.step()
 		bar("whip-" + mode[0], ("Whip" in got[1]) == mode[2] and not w.is_crashed, "%d punten '%s'" % [got[0], got[1]])
+
+func t_big() -> void:
+	var b := BikeSim.new(TrackData.make_flat())
+	b.set_class("750")
+	b.throttle = 1.0
+	var t := 0.0
+	while b.speed() < 27.8 and t < 20: b.step(); t += b.DT
+	bar("750-0-100", t > 1.7 and t < 4.5 and not b.is_crashed, "%.2f s (1.7-4.5)" % t)
+	ride(b, 9)
+	bar("750-topsnelheid", b.speed() * 3.6 > 143 and b.speed() * 3.6 < 157, "%.0f km/u (143-157)" % (b.speed() * 3.6))
+	bar("750-geen-looping", not b.is_crashed and b.respawns == 0 and absf(b.pitch) < 0.3, "pitch %.2f na vol gas" % b.pitch)
+	b.throttle = 0; b.brake = 1
+	var p := b.pos
+	t = 0
+	while b.speed() > 0.5 and t < 15: b.step(); t += b.DT
+	bar("750-remweg", p.distance_to(b.pos) < 110 and b.respawns == 0, "%.0f m vanaf 150 km/u (<110)" % p.distance_to(b.pos))
+	# the track is still rideable on the big bike
+	var w := TrackData.load_baked()
+	var r := BikeSim.new(w)
+	r.set_class("750")
+	var a := Autopilot.new()
+	var i := 0
+	while r.lap < 2 and i < 120 * 300:
+		a.drive(r); r.step(); i += 1
+	bar("750-ronden", r.lap == 2 and r.respawns <= 1, "2 ronden in %.0f s, laatste %.1f s, %d keer gevallen" % [r.time, r.last_lap, r.respawns])
+	# mega ramp: straight off the start hill, full gas
+	var m := BikeSim.new(w)
+	m.set_class("750")
+	m.place_free(Vector3(200, 0, 505), 0.0)
+	m.throttle = 1.0
+	var top := 0.0
+	var air := [0.0]
+	var why := [""]
+	m.landed.connect(func(at, _q, _f): air[0] = maxf(air[0], at))
+	m.crashed.connect(func(x): why[0] = x)
+	for k in 120 * 14:
+		m.step()
+		top = maxf(top, m.pos.y)
+		if m.pos.z < 200 or why[0] != "": break
+	bar("megaschans", air[0] > 2.3 and top > 25.0 and why[0] == "", "%.1f s lucht, top %.0f m boven de startvlakte, val '%s', eind %.0f km/u" % [air[0], top, why[0], m.speed() * 3.6])
+	# slower must still land (a short run-up); faster is kept out by the mound behind the plateau
+	for boost in [-0.1]:
+		var s := BikeSim.new(w)
+		s.set_class("750")
+		s.place_free(Vector3(200, 0, 505 + boost * 150.0), 0.0)
+		s.throttle = 1.0
+		var why2 := [""]
+		var atk := [0.0]
+		s.crashed.connect(func(x): why2[0] = x)
+		for k in 120 * 14:
+			s.step()
+			if s.pos.z > 470 and s.pos.z < 472: atk[0] = s.speed() * 3.6
+			if s.pos.z < 200 or why2[0] != "": break
+		bar("megaschans-marge%+.0f" % (boost * 150), why2[0] == "", "%.0f km/u bij de schans, val '%s'" % [atk[0], why2[0]])

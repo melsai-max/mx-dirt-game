@@ -12,6 +12,7 @@ func _init() -> void:
 	var trick := ""
 	for x in a.slice(2):
 		if x.begins_with("trick:"): trick = x.substr(6)
+		if x.begins_with("bike:"): m.bike.set_class(x.substr(5))
 	if a.size() > 2 and a[2].begins_with("goto:"):
 		m._goto(a[2].substr(5))
 		m.auto = null

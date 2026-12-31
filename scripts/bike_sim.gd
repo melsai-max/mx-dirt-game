@@ -30,8 +30,14 @@ const SPRING := 12500.0
 const DAMP_IN := 1500.0
 const DAMP_OUT := 2100.0
 const BUMP := 85000.0
-const ENGINE := 2250.0
-const VMAX := 27.0
+## Engine and top speed are per class; everything else is shared. See set_class().
+var ENGINE := 2250.0
+var VMAX := 27.0
+var bike_class := "250"
+## engine force, top speed, how much of the drive lifts the front (a big bike is ridden further forward)
+const CLASSES := {"250": [2250.0, 27.0, 0.55, 19.0], "750": [4200.0, 46.0, 0.26, 23.0]}
+var wheelie_k := 0.55
+var hard_landing := 19.0    # m/s into the ground that breaks the landing; the 750 carries more suspension
 const BRAKE_ACC := 13.0
 const GRIP := 1.12
 const TURN_R := 4.2
@@ -128,6 +134,14 @@ func speed() -> float:
 
 func grounded() -> bool:
 	return contact[0] or contact[1]
+
+func set_class(c: String) -> void:
+	if not CLASSES.has(c): return
+	bike_class = c
+	ENGINE = CLASSES[c][0]
+	VMAX = CLASSES[c][1]
+	wheelie_k = CLASSES[c][2]
+	hard_landing = CLASSES[c][3]
 
 ## Upright at p, facing yaw, standing still.
 func place_free(p: Vector3, y: float) -> void:
@@ -308,7 +322,8 @@ func step() -> void:
 		var closing := -v_pt.dot(n)
 		var f := SPRING * x + (DAMP_IN if closing > 0.0 else DAMP_OUT) * closing
 		if x > TRAVEL: f += BUMP * (x - TRAVEL)
-		f = clampf(f, 0.0, 45000.0)
+		# a tyre and spring pass about six g; past that the wheel bottoms and _unstick holds the line
+		f = clampf(f, 0.0, MASS * G * 6.0)
 		acc += n * (f / MASS)
 		torque += rt.dot(arm.cross(n * f))
 		load_n += f
@@ -336,7 +351,7 @@ func step() -> void:
 			if want > maxf_: wheelspin = minf(wheelspin + DT * 8.0, 1.0)
 			var f := minf(want, maxf_)
 			acc += tr * (f / MASS)
-			torque += rt.dot(rear_c.cross(tr * f)) * 0.55
+			torque += rt.dot(rear_c.cross(tr * f)) * wheelie_k
 		if brake > 0.0:
 			var b := minf(BRAKE_ACC * brake * grip * minf(ld, 1.2), absf(v) / DT)
 			acc -= t * b * signf(v)
@@ -458,7 +473,7 @@ func _land(n: Vector3, fw: Vector3) -> bool:
 	if diff < -0.75: crash("neus in de grond"); return true
 	if diff > 1.1: crash("te ver achterover"); return true
 	if absf(whip) > 0.8: crash("dwars geland"); return true
-	if hit > HARD_LANDING: crash("te hard geland"); return true
+	if hit > hard_landing: crash("te hard geland"); return true
 	var q := clampf(1.0 - absf(diff) / 0.75 * 0.6 - absf(whip) * 0.6 - maxf(hit - 4.0, 0.0) / 14.0, 0.0, 1.0)
 	vel *= lerpf(0.80, 1.0, clampf(q * 1.5, 0.0, 1.0))
 	vel += flat * 1.5 * smoothstep(0.7, 1.0, q)   # a clean landing carries speed

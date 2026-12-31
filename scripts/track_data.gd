@@ -188,8 +188,8 @@ func surface(x: float, z: float) -> Vector2:
 		var y := height(x, z)
 		var sl := slope(x, z)
 		if sl > 0.55: soft = Vector2(1.0, 0.05)
-		elif y > 60.0: soft = Vector2(0.95, 0.08)
-		elif Vector2(x, z).length() > 200.0: soft = Vector2(0.85, 0.14)
+		elif y > 60.0: soft = Vector2(0.95, 0.06)
+		elif Vector2(x, z).length() > 200.0: soft = Vector2(0.85, 0.09)
 	# loose ground: nothing to push against past 35 degrees, on the track too
 	soft.x *= 1.0 - smoothstep(0.55, 0.78, slope(x, z))
 	return soft.lerp(Vector2(1.0, 0.03), m)

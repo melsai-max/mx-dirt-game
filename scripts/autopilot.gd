@@ -15,13 +15,22 @@ func drive(b: BikeSim) -> void:
 	var want := atan2(-to.x, -to.z)
 	b.steer = clampf(-wrapf(want - b.yaw, -PI, PI) * 2.6, -1, 1)
 	if not b.grounded(): b.steer = 0.0
-	var vmax := 40.0
-	for k in range(0, int(45.0 / t.spacing), 4):
+	var vmax := 50.0
+	# look far enough ahead to brake from this speed at 7 m/s2
+	var horizon := maxf(45.0, v * v / 12.0 + 30.0)
+	for k in range(0, int(horizon / t.spacing), 4):
 		var c := absf(t.curvature[(b.idx + k) % n])
 		if c > 0.01:
-			var vc := sqrt(12.5 / c) * skill
+			var vc := sqrt(11.5 / c) * skill
 			vmax = minf(vmax, sqrt(vc * vc + 2.0 * 8.0 * maxf(k * t.spacing - 3.0, 0.0)))
+	# a rider checks up for the big jumps
+	for f in t.features:
+		if f.kind == "table" or f.kind == "double":
+			var d := posmod(int(f.start) - b.idx, n) * t.spacing
+			if d < 32.0: vmax = minf(vmax, 21.0)
 	b.throttle = clampf((vmax - v) * 0.6, 0.0, 1.0)
+	# no full gas with the bars turned: a strong bike pushes wide
+	if v > 8.0: b.throttle *= 1.0 - 0.65 * absf(b.steer)
 	b.brake = clampf((v - vmax) * 0.4 - 0.2, 0.0, 1.0)
 	b.lean = 0.0
 	if use_preload and b.grounded():

@@ -18,10 +18,14 @@ var shake := 0.0
 var paused := false
 var auto: Autopilot = null   # only for automated screenshots
 var world: World
-var engine_p: AudioStreamPlayer
+var engine_p: AudioStreamPlayer      # kept for pause handling: the lowest layer
+var layers: Array[AudioStreamPlayer] = []
+var layer_rpm := [1800.0, 5500.0, 9500.0]
 var dirt_p: AudioStreamPlayer
+var wind_p: AudioStreamPlayer
 var thud_p: AudioStreamPlayer
-var rpm := 0.3
+var rpm := 1800.0
+var limiter_t := 0.0
 var seen_lap := 0
 var hint_step := 0
 
@@ -42,20 +46,20 @@ func _ready() -> void:
 	add_child(cam)
 	hud = Hud.new()
 	add_child(hud)
-	_sound()
 	hud.controls.pause_pressed.connect(func(): set_paused(true))
 	hud.controls.reset_pressed.connect(func(): bike.respawn(); _snap())
 	hud.controls.trick.connect(func(n): bike.start_trick(n))
 	hud.resume.connect(func(): set_paused(false))
 	hud.restart.connect(func(): _new_ride(); set_paused(false))
-	hud.setting.connect(_on_setting)
+	hud.setting.connect(func(k, v): _on_setting(k, v); if k == "bike": _engine_layers())
 	hud.goto.connect(_goto)
 	cfg.load(SAVE)
 	best = cfg.get_value("track1", "best", 0.0)
 	best_score = cfg.get_value("score", "best", 0)
 	_new_ride()
+	_sound()
 	world.stream_now(bike.pos)
-	var defaults := {"quality": "normaal", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
+	var defaults := {"quality": "normaal", "bike": "250", "assist": 0.6, "sens": 1.0, "sound": true, "fps": true}
 	for k in defaults:
 		var v: Variant = cfg.get_value("settings", k, defaults[k])
 		hud.show_setting(k, v)
@@ -70,9 +74,11 @@ func _ready() -> void:
 func _new_ride() -> void:
 	var a := bike.assist if bike else 0.6
 	var kept := bike.score if bike else 0
+	var cls := bike.bike_class if bike else "250"
 	bike = BikeSim.new(track, track.count() - 16)
 	bike.assist = a
 	bike.score = kept
+	bike.set_class(cls)
 	seen_lap = 0
 	bike.landed.connect(_on_landed)
 	bike.crashed.connect(func(r):
@@ -114,6 +120,9 @@ func _goto(where: String) -> void:
 		"duinen": bike.place_free(Vector3(-470, 0, 300), PI / 2)
 		"canyon": bike.place_free(Vector3(TrackData.wash_x(-130.0), 0, -130), PI)
 		"berg": bike.place_free(Vector3(-120, 0, -460), atan2(-270.0, 140.0))
+		"mega":
+			bike.place_free(Vector3(200, 0, 505), 0.0)
+			hud.say("Megaschans: vol gas vanaf hier" if bike.bike_class == "750" else "Megaschans: hier heb je de 750 voor nodig (menu Motor)", 3.0)
 	_snap()
 	set_paused(false)
 
@@ -125,6 +134,7 @@ func _on_setting(k: String, v: Variant) -> void:
 func _apply(k: String, v: Variant) -> void:
 	match k:
 		"quality": world.set_quality(v)
+		"bike": bike.set_class(v)
 		"assist": bike.assist = v
 		"sens": hud.controls.sensitivity = v
 		"sound": AudioServer.set_bus_mute(0, not v)
@@ -133,8 +143,9 @@ func _apply(k: String, v: Variant) -> void:
 func set_paused(on: bool) -> void:
 	paused = on
 	hud.open_menu(on)
-	engine_p.stream_paused = on
+	for l in layers: l.stream_paused = on
 	dirt_p.stream_paused = on
+	wind_p.stream_paused = on
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -153,9 +164,22 @@ func _loop(path: String) -> AudioStreamPlayer:
 	return p
 
 func _sound() -> void:
-	engine_p = _loop("res://audio/engine.wav")
+	_engine_layers()
 	dirt_p = _loop("res://audio/dirt.wav")
 	dirt_p.volume_db = -60
+	wind_p = _loop("res://audio/wind.wav")
+	wind_p.volume_db = -60
+
+## Three recordings of the engine (idle, mid, high) cross-faded by rpm, so no layer is ever
+## pitched far from where it was made.
+func _engine_layers() -> void:
+	for l in layers: l.queue_free()
+	layers.clear()
+	for n in ["lo", "mid", "hi"]:
+		var p := _loop("res://audio/engine%s_%s.wav" % [bike.bike_class, n])
+		p.volume_db = -60
+		layers.append(p)
+	engine_p = layers[0]
 	thud_p = AudioStreamPlayer.new()
 	thud_p.stream = load("res://audio/thud.wav")
 	add_child(thud_p)
@@ -214,18 +238,35 @@ func _camera(p: Vector3, dt: float) -> void:
 	cam.position = at
 	cam.look_at(Vector3(p.x, lerpf(cam_y, p.y, 0.5) + 0.65, p.z) - back * 2.5)
 	cam.rotate_object_local(Vector3.BACK, -bike.roll * 0.10)
-	cam.fov = lerpf(cam.fov, 62.0 + v * 0.75, 1.0 - exp(-dt * 4.0))
+	cam.fov = lerpf(cam.fov, minf(62.0 + v * 0.75, 88.0), 1.0 - exp(-dt * 4.0))
 
+## Gearbox feel: rpm climbs through each gear, drops at the shift, screams on the limiter in
+## the air or with wheelspin; the wind grows with the square of the speed.
 func _engine_note(dt: float) -> void:
 	var v := bike.speed()
-	var gear := clampi(int(v / 6.0), 0, 4)
-	var to := 0.28
-	if v > 1.0: to = 0.42 + 0.5 * clampf((v - gear * 6.0) / 6.0, 0, 1) * (1.0 - gear * 0.06) + gear * 0.04
-	if bike.throttle > 0.1: to += 0.10 + bike.wheelspin * 0.15
-	if not bike.contact[1] and bike.throttle > 0.1: to = 1.05
-	rpm = lerpf(rpm, to, 1.0 - exp(-dt * 9.0))
-	engine_p.pitch_scale = clampf(0.45 + rpm * 1.75, 0.3, 3.0)
-	engine_p.volume_db = lerpf(-15.0, -7.0, bike.throttle)
+	var gears := 5 if bike.bike_class == "250" else 6
+	var gw := bike.VMAX / (gears - 0.5)
+	var gear := clampi(int(v / gw), 0, gears - 1)
+	var frac := clampf((v - gear * gw) / gw, 0.0, 1.0)
+	var to := 2400.0 + 7000.0 * frac
+	if v < 2.5: to = 1800.0 + bike.throttle * 3500.0
+	to += bike.wheelspin * 2500.0
+	if not bike.contact[1] and bike.throttle > 0.1: to = 10200.0
+	if bike.throttle < 0.1 and v > 2.5: to -= 600.0
+	rpm = lerpf(rpm, to, 1.0 - exp(-dt * (10.0 if to > rpm else 7.0)))
+	# rev limiter: the spark cuts out eight times a second past the red line
+	limiter_t += dt
+	var cut := rpm > 9900.0 and fmod(limiter_t, 0.125) < 0.05
+	var lr := log(clampf(rpm, 1200.0, 11000.0))
+	for i in layers.size():
+		var ref: float = layer_rpm[i]
+		var d := absf(lr - log(ref))
+		var w := clampf(1.0 - d / 0.62, 0.0, 1.0)
+		layers[i].pitch_scale = clampf(rpm / ref, 0.5, 1.9)
+		var vol := lerpf(0.35, 1.0, bike.throttle) * w * (0.25 if cut else 1.0)
+		layers[i].volume_db = linear_to_db(maxf(vol * 0.9, 0.001)) - 4.0
+	wind_p.volume_db = linear_to_db(maxf(0.6 * pow(clampf(v / 42.0, 0.0, 1.0), 2.0), 0.001))
+	wind_p.pitch_scale = 0.8 + v / 60.0
 	var rub := clampf(absf(bike.slip) / 5.0 + v / 60.0, 0, 1) if bike.grounded() else 0.0
 	dirt_p.volume_db = lerpf(dirt_p.volume_db, linear_to_db(maxf(rub * 0.35, 0.001)), 1.0 - exp(-dt * 12.0))
 

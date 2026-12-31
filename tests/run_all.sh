@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
 O=$(mktemp -d)
 for f in scripts/*.gd; do $G --headless --check-only --script "$f" 2>&1 | grep -q "SCRIPT ERROR" && { echo "FAIL compileert niet: $f"; exit 1; }; done
-groups="speed turn rest deterministic laps fuzz preload landings flip cut respawn wheelie slam suspension jumps sloppy wide trees seams freeride climb fmx canyon dunes worldfuzz tricks honesty"
+groups="speed turn rest deterministic laps fuzz preload landings flip cut respawn wheelie slam suspension jumps sloppy wide trees seams freeride climb fmx canyon dunes worldfuzz tricks honesty big"
 printf '%s\n' $groups | xargs -P "$(nproc)" -I{} sh -c "timeout 150 $G --headless --script tests/run_tests.gd -- only={} >$O/{}.log 2>&1; echo \$? >$O/{}.rc"
 bad=0
 for g in $groups; do

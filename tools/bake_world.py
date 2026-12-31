@@ -190,14 +190,66 @@ for rx, rz, hd, H, F, TH, G, LH in RAMPS:
 patch_h = (base + feat).astype(np.float32)
 mask = mask.astype(np.float32)
 
+# ------------------------------------------------------------------ mega ramp, 0.5 m patch (x 104..296, z 312..568), ride towards -z
+MX0, MZ0, MW, MH = 104.0, 168.0, 192.0, 384.0
+mn_, mm_ = int(MW / PC) + 1, int(MH / PC) + 1
+mx = MX0 + np.arange(mn_) * PC
+mz = MZ0 + np.arange(mm_) * PC
+MXg, MZg = np.meshgrid(mx, mz)
+fx = (MXg + HALF) / CELL; fz = (MZg + HALF) / CELL
+i0 = np.floor(fx).astype(int); j0 = np.floor(fz).astype(int)
+tx = fx - i0; tz = fz - j0
+mbase = (h[j0, i0] * (1 - tx) + h[j0, i0 + 1] * tx) * (1 - tz) + (h[j0 + 1, i0] * (1 - tx) + h[j0 + 1, i0 + 1] * tx) * tz
+cx = 200.0
+u = np.abs(MXg - cx)
+z = MZg
+lane = 1 - smoothstep(7.0, 10.0, u)
+# flat run-up from the start plateau; behind it a 6 m mound keeps anyone from arriving with a longer,
+# faster run-up than the landing is built for
+hill = np.where((z > 556) & (z < 572), 6.0 * 0.5 * (1 - np.cos(2 * np.pi * (z - 556) / 16.0)), 0.0)
+# kicker
+H, F, TH = 10.0, 17.0, np.deg2rad(62)
+s = 470.0 - z
+kick = np.where((s >= 0) & (s <= F), H * (1 - np.cos(TH * np.clip(s, 0, F) / F)) / (1 - np.cos(TH)), 0.0)
+kick = np.where((s > F) & (s < F + 2.5), H * (1 - (s - F) / 2.5), kick)
+kick *= 1 - smoothstep(4.0, 5.5, u)
+# landing: 45 degree front from z 440 to 426, deck 14 m to z 424, then a 33 degree landing slope
+# that keeps going into a dug-out basin 12 m deep, rising back out at 9 degrees: fast or slow,
+# you land on a slope that runs with you
+# The landing follows the 750's own flight: full gas from the start plateau puts it on the lip at
+# 31 m/s, 46 degrees (measured: vz 21.3, vy 22.4), i.e. y = 10 + 1.052 x - 0.01378 x^2 metres past the
+# lip. The ground is that parabola 2.5 m lower, closing in by 3.6 cm per metre, so the bike touches
+# down near x = 70 almost parallel to the ground; a little slower or faster still lands within 20
+# degrees of the surface. Past x = 80 a 45 degree slope drops to a floor 12 m down, then a 14 degree
+# climb out. Built for the 750; a 250 does not carry the speed and is told so.
+lip = 470.0 - F
+xpl = lip - z
+par = 10.0 + 1.052 * xpl - 0.01378 * xpl ** 2 - 3.5 + 0.037 * xpl
+y80 = 10.0 + 1.052 * 80 - 0.01378 * 80 ** 2 - 3.5 + 0.037 * 80
+xf = 80 + (y80 + 12.0) / np.tan(np.deg2rad(45))
+land = np.where((xpl > 0) & (xpl <= 80), par, 0.0)
+land = np.where((xpl > 80) & (xpl <= xf), y80 - (xpl - 80) * np.tan(np.deg2rad(45)), land)
+land = np.where((xpl > xf) & (xpl <= xf + 10), -12.0, land)
+rise = 12.0 / np.tan(np.deg2rad(14))
+land = np.where(xpl > xf + 10, -12.0 * np.clip(1 - (xpl - xf - 10) / rise, 0, 1), land)
+land = np.where(xpl <= 0, 0.0, land)
+land *= 1 - smoothstep(13.0, 18.0, u)
+mfeat = np.where((xpl > 0) & (np.abs(MXg - cx) < 18.0), np.where(land < 0, land, np.maximum(kick, land)), np.maximum(hill, kick))
+mfeat = np.where((xpl > 0) & (np.abs(MXg - cx) >= 18.0), 0.0, mfeat)
+mega_h = (mbase + mfeat).astype(np.float32)
+mega_mask = np.where((z < 552) & (z > 170) & (u < 13), 1.0, 0.0).astype(np.float32)
+
 with open("data/world.bin", "wb") as f:
     f.write(b"MXW1")
     f.write(struct.pack("<iifff", N, N, CELL, -HALF, -HALF))
     f.write(h.tobytes())
-    f.write(struct.pack("<i", 1))
+    f.write(struct.pack("<i", 2))
     f.write(struct.pack("<iifff", pn, pm, PC, PX0, PZ0))
     f.write(patch_h.tobytes())
     f.write(mask.tobytes())
+    f.write(struct.pack("<iifff", mn_, mm_, PC, MX0, MZ0))
+    f.write(mega_h.tobytes())
+    f.write(mega_mask.tobytes())
 slope = np.hypot(np.gradient(h, CELL, axis=1), np.gradient(h, CELL, axis=0))
 print("world: %d x %d, height %.0f..%.0f m, median slope %.1f deg, rideable (<30 deg) %.0f%%" % (
     N, N, h.min(), h.max(), np.degrees(np.arctan(np.median(slope))), 100 * (slope < np.tan(np.radians(30))).mean()))

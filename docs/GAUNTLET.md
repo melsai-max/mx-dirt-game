@@ -65,6 +65,19 @@ als de rijder zelf rechttrekt); teleport hield een truc vast en Baan wiste de sc
 overleefden de suite (nu eisen voor steile grip, klif-respawn, te korte truc, late landing, whips,
 dubbeltik en tegelopruiming).
 
+## 750 en megaschans (versie 0.5)
+| Eis | Stand |
+|---|---|
+| 750: 0–100 in 1,7–4,5 s, top 143–157 km/u, geen looping, remweg < 110 m | groen: 2,0 s, 148 km/u, 50 m |
+| 750 rijdt 2 ronden op de baan zonder vallen (testrijder) | groen, 53,8 s per ronde |
+| Megaschans met de 750: > 2,3 s lucht, top > 25 m, landt | groen: 2,5 s, 30 m |
+| Megaschans met kortere aanloop (83 km/u) landt | groen |
+| Vering begrensd op 6 g; alle bestaande veer- en landingseisen | groen |
+
+Geleerd: de motor verlaat een steile schans onder ~46°, wat de hoek ook is, omdat hij de kromming niet
+volgt. Eén landing past bij één snelheid; daarom is de megaschans op de 750 met vaste aanloop gebouwd,
+met een heuvel achter het plateau tegen een te snelle aanloop. Luchttijd gemeten, niet berekend.
+
 ## Open
 - Preload geeft hoogte, maar nauwelijks een snellere ronde (gemeten door de criticus voor de reparaties).
 - Zachte blokken remmen, maar bewegen niet als je ze raakt.

@@ -103,11 +103,12 @@ func _menu() -> void:
 	gl.custom_minimum_size.x = 270
 	gl.add_theme_font_size_override("font_size", 24)
 	g.add_child(gl)
-	for o in [["Baan", "baan"], ["FMX-park", "fmx"], ["Duinen", "duinen"], ["Canyon", "canyon"], ["Berg", "berg"]]:
+	for o in [["Baan", "baan"], ["FMX", "fmx"], ["Mega", "mega"], ["Duinen", "duinen"], ["Canyon", "canyon"], ["Berg", "berg"]]:
 		var b := _button(o[0])
-		b.custom_minimum_size.x = 120
+		b.custom_minimum_size.x = 104
 		b.pressed.connect(func(): goto.emit(o[1]))
 		g.add_child(b)
+	_row(v, "bike", "Motor", [["250", "250"], ["750", "750"]])
 	_row(v, "quality", "Beeld", [["Laag", "laag"], ["Normaal", "normaal"], ["Hoog", "hoog"]])
 	_row(v, "assist", "Hulp bij springen", [["Uit", 0.0], ["Normaal", 0.6], ["Veel", 1.0]])
 	_row(v, "sens", "Stuurgevoeligheid", [["Laag", 0.75], ["Normaal", 1.0], ["Hoog", 1.35]])

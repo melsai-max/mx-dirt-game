@@ -6,12 +6,24 @@ duinen, een canyon, mesa's, een berg met klimweg en een FMX-park, plus stunts me
 | Wat | Commando |
 |---|---|
 | Spelen op pc | `godot --path .` (WASD, pijltjes voor gewicht, R = terugzetten, 1–5 = trucs) |
+| Geluid maken | `python3 tools/make_audio.py` |
 | Alle eisen | `tests/run_all.sh` (weigert te starten als een script niet compileert) |
 | Aanraaktest | `godot --headless --fixed-fps 60 --script tests/input_test.gd` |
 | Tekenlast per biome | `xvfb-run godot --script tests/metrics.gd` |
 | Wereld bakken | `python3 tools/bake_world.py` en daarna `godot --headless --script tools/bake_track.gd` |
 | Texturen maken | `python3 tools/make_textures.py` (numpy, Pillow) |
 | APK bouwen | `tools/build_apk.sh` geeft `build/mx-dirt.apk` |
+
+## Motoren
+- **250**: de baanmotor, 89 km/u, licht en wendbaar.
+- **750**: 148 km/u, 0–100 in 2 s, zwaardere vering (harder landen mag). Kies hem in Pauze → Motor.
+- **Megaschans** (Pauze → Ga naar → Mega): gebouwd op de 750 met vol gas vanaf het startplateau: 10 m
+  hoge schans van 62°, top rond 30 m, landing als parabool in een uitgegraven dal. Een 250 haalt de snelheid niet.
+
+## Geluid
+Drie synthetische opnames per motor (stationair, midden, hoog toerental) vloeien over op toerental, met
+versnellingen, begrenzer, wielspin en wind die met het kwadraat van de snelheid groeit. Alles uit
+`tools/make_audio.py`, dus rechtenvrij.
 
 ## Besturing
 - Links schuiven = sturen; rechts GAS en REM; op GAS omhoog/omlaag vegen = gewicht (preload, flips).

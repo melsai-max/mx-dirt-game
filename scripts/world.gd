@@ -11,7 +11,7 @@ const NEAR_DIST := 190.0
 const MID_DIST := 720.0
 const NEAR_KEEP := 330.0
 const BUILD_BUDGET_USEC := 2500
-const CHUNK := 40            # fine-patch chunk, in cells
+const CHUNK := 80            # fine-patch chunk, in cells (40 m at 0.5 m)
 const LOD_DIST := 45.0       # fine-patch chunk swaps to its 2 m twin beyond this
 const FAR_TILE := 256.0      # far tiles are 2 x 2 mid tiles; they overlap the mid ones between FAR_FROM and MID_DIST
 const FAR_FROM := 560.0      # far tiles come in well before the mid ones go: their centres differ
@@ -142,19 +142,41 @@ static func _grid_indices(w: int, h: int) -> PackedInt32Array:
 func _patch(hs: PackedFloat32Array, ms: PackedFloat32Array, nr: PackedInt32Array, ac: PackedFloat32Array, pnx: int, pnz: int, pcell: float, porigin: Vector2) -> void:
 	var cache := {}
 	var dirs := {}
+	# which chunks hold track or ramp (mask) and need the full resolution nearby
+	var det := {}
 	for cj in range(0, pnz - 1, CHUNK):
 		for ci in range(0, pnx - 1, CHUNK):
 			var w := mini(CHUNK, pnx - 1 - ci)
 			var h := mini(CHUNK, pnz - 1 - cj)
+			var d := false
+			for j in range(maxi(cj - 2, 0), mini(cj + h + 3, pnz)):
+				var row := ms.slice(j * pnx + maxi(ci - 2, 0), j * pnx + mini(ci + w + 3, pnx))
+				if row.count(0.0) != row.size():
+					d = true
+					break
+			det[Vector2i(ci, cj)] = d
+	# plain chunks merge 2 x 2 into one coarse mesh; detailed ones get a near and a far twin
+	var done := {}
+	for cj in range(0, pnz - 1, CHUNK):
+		for ci in range(0, pnx - 1, CHUNK):
+			var k := Vector2i(ci, cj)
+			if done.has(k): continue
+			var block := [k, k + Vector2i(CHUNK, 0), k + Vector2i(0, CHUNK), k + Vector2i(CHUNK, CHUNK)]
+			var plain := ci % (2 * CHUNK) == 0 and cj % (2 * CHUNK) == 0
+			for b in block:
+				if not det.has(b) or det[b]: plain = false
+			if plain:
+				var w := mini(2 * CHUNK, pnx - 1 - ci)
+				var h := mini(2 * CHUNK, pnz - 1 - cj)
+				if w % 4 == 0 and h % 4 == 0:
+					_patch_chunk(hs, ms, nr, ac, pnx, pnz, pcell, porigin, ci, cj, w, h, 4, cache, dirs)
+					for b in block: done[b] = true
+					continue
+			var w := mini(CHUNK, pnx - 1 - ci)
+			var h := mini(CHUNK, pnz - 1 - cj)
 			var fine := w % 4 == 0 and h % 4 == 0
-			var detailed := false
-			if fine:
-				for j in range(maxi(cj - 2, 0), mini(cj + h + 3, pnz)):
-					var row := ms.slice(j * pnx + maxi(ci - 2, 0), j * pnx + mini(ci + w + 3, pnx))
-					if row.count(0.0) != row.size():
-						detailed = true
-						break
-			if fine and detailed:
+			done[k] = true
+			if fine and det[k]:
 				var near := _patch_chunk(hs, ms, nr, ac, pnx, pnz, pcell, porigin, ci, cj, w, h, 1, cache, dirs)
 				near.visibility_range_end = LOD_DIST
 				var far := _patch_chunk(hs, ms, nr, ac, pnx, pnz, pcell, porigin, ci, cj, w, h, 4, cache, dirs)
